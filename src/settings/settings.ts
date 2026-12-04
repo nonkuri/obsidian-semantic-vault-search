@@ -38,7 +38,8 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   settingsVersion: 1,
   // SPEC §5.2 default. The §5.4 fallback (Ollama) was considered and rejected: see docs/decisions.md D-001.
   provider: "transformers",
-  transformersModelId: "Xenova/multilingual-e5-small",
+  // Japanese-first default; multilingual-e5 stays as a preset for English-heavy vaults (docs/decisions.md D-013).
+  transformersModelId: "sirasagi62/ruri-v3-30m-ONNX",
   ollamaModelId: "bge-m3",
   openaiModelId: "text-embedding-3-small",
   chunker: { ...DEFAULT_CHUNKER_PARAMS },

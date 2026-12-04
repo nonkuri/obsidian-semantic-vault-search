@@ -16,15 +16,37 @@ export interface ModelFile {
 }
 
 export interface ModelSpec {
-  /** Directory under models/, "/"-separated (e.g. "Xenova/multilingual-e5-small"). */
+  /** Directory under models/, "/"-separated (e.g. "sirasagi62/ruri-v3-30m-ONNX"). */
   dir: string;
   files: ModelFile[];
 }
 
 const hf = (repo: string, rev: string, file: string) => `https://huggingface.co/${repo}/resolve/${rev}/${file}`;
 
-/** Pinned presets (revision + SHA-256). See docs/spike-report.md. */
+/** Pinned presets (revision + SHA-256). See docs/spike-report.md and docs/decisions.md D-013. */
 const PRESETS: Record<string, { rev: string; files: [string, number, string][] }> = {
+  // ONNX conversions of cl-nagoya/ruri-v3-* (Apache-2.0). No official ONNX build exists, and
+  // onnx-community/ruri-v3-30m-ONNX lacks tokenizer files, so these third-party builds are pinned.
+  "sirasagi62/ruri-v3-30m-ONNX": {
+    rev: "cdf9391f1ff2198daa8f63f7ccf97d7b3e7415a0",
+    files: [
+      ["config.json", 1341, "a143b0ad14d6fe08c1d783e0d70f1e64c0276884bc69afb1b3fbd9d688e335d2"],
+      ["tokenizer_config.json", 3779, "34004511993472f15c7202074284c57788c161fb6567de164b8e0c0266f155e4"],
+      ["special_tokens_map.json", 968, "30bf8256f9a1eb3287af2a9b7940465e29a38aad4a459a3e773bb3a14bd34c0f"],
+      ["tokenizer.json", 6724873, "0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062"],
+      ["onnx/model_quantized.onnx", 37142404, "3d374a6245afef3c1710f942b25aad6b341504ba13fc82a85a844eb37b33120d"],
+    ],
+  },
+  "sirasagi62/ruri-v3-130m-ONNX": {
+    rev: "8c13617ef68a165a9a893cbc153e0fc9b3aaf6e9",
+    files: [
+      ["config.json", 1342, "b792f92249673d6f892cf01a3c256e8635edb2871ef1a14a11437ba590335472"],
+      ["tokenizer_config.json", 3779, "34004511993472f15c7202074284c57788c161fb6567de164b8e0c0266f155e4"],
+      ["special_tokens_map.json", 968, "30bf8256f9a1eb3287af2a9b7940465e29a38aad4a459a3e773bb3a14bd34c0f"],
+      ["tokenizer.json", 6724873, "0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062"],
+      ["onnx/model_quantized.onnx", 133302950, "36809816cdf6195b01fb6acf4526c0c1c90f60c9961a22b6ea9970d055541a43"],
+    ],
+  },
   "Xenova/multilingual-e5-small": {
     rev: "761b726dd34fb83930e26aab4e9ac3899aa1fa78",
     files: [

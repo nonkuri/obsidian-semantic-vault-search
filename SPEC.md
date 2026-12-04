@@ -205,8 +205,8 @@ interface IndexManifest {
   vaultName: string;
   vaultBasePath: string;
   provider: string;          // "transformers" | "ollama" | "openai-compatible"
-  modelId: string;           // 例 "Xenova/multilingual-e5-small"
-  dimensions: number;        // 例 384
+  modelId: string;           // 例 "sirasagi62/ruri-v3-30m-ONNX"
+  dimensions: number;        // 例 256
   chunkerVersion: number;    // Chunker のロジック変更時にインクリメント
   chunkerParams: { maxChars: number; overlapChars: number; includeFrontmatter: boolean; includeTitle: boolean };
   createdAt: string;         // ISO8601
@@ -275,16 +275,16 @@ interface EmbeddingProvider {
 ```
 - 返すベクトルは**必ず L2 正規化済み**。
 - `embedDocuments` のバッチサイズはプロバイダ内部で決める（Transformers: 8、Ollama: 16、OpenAI互換: 64）。
-- モデル固有のプレフィックス（e5 系の `"passage: "` / `"query: "`）はプロバイダ内で付与し、呼び出し側は意識しない。モデルごとのプレフィックス定義はテーブルで持つ。
+- モデル固有のプレフィックス（e5 系の `"passage: "` / `"query: "`、Ruri v3 の `"検索文書: "` / `"検索クエリ: "`）はプロバイダ内で付与し、呼び出し側は意識しない。モデルごとのプレフィックス定義はテーブルで持つ。
 
 ### 5.2 プロバイダ一覧
 | id | 説明 | デフォルトモデル | 次元 | 備考 |
 |----|------|------------------|------|------|
-| `transformers` **（デフォルト）** | Transformers.js v3 + onnxruntime-web (WASM) によるプラグイン内推論。完全ローカル | `Xenova/multilingual-e5-small`（量子化 q8） | 384 | 日本語対応。初回にモデル（約 120MB）をダウンロード |
+| `transformers` **（デフォルト）** | Transformers.js v3 + onnxruntime-web (WASM) によるプラグイン内推論。完全ローカル | `sirasagi62/ruri-v3-30m-ONNX`（Ruri v3 30m の ONNX 版、量子化 q8） | 256 | 日本語特化。初回にモデル（約 44MB）をダウンロード。選定理由は `docs/decisions.md` D-013 |
 | `ollama` | ローカルの Ollama サーバー (`/api/embed`) | `bge-m3` | 1024 | 高品質。Ollama の別途インストールが必要 |
 | `openai-compatible` | OpenAI 互換 `/v1/embeddings` | `text-embedding-3-small` | 1536 | クラウド送信が発生する旨を設定画面で明示 |
 
-`transformers` の選択可能モデル（プリセット）: `Xenova/multilingual-e5-small`, `Xenova/multilingual-e5-base`。任意の HF モデル ID の手入力も許可する（MAY）。
+`transformers` の選択可能モデル（プリセット）: `sirasagi62/ruri-v3-30m-ONNX`, `sirasagi62/ruri-v3-130m-ONNX`, `Xenova/multilingual-e5-small`, `Xenova/multilingual-e5-base`（英語中心の Vault 向け）。任意の HF モデル ID の手入力も許可する（MAY）。
 
 ### 5.3 Transformers プロバイダの実装要件
 - 推論は **Web Worker** 上で行い、UI スレッドをブロックしない（MUST）。Worker は esbuild でバンドルした文字列を `Blob` URL から生成する。
@@ -544,7 +544,7 @@ search(queryVector: Float32Array, opts: SearchOptions): SearchHit[];
 interface PluginSettings {
   settingsVersion: 1;
   provider: "transformers" | "ollama" | "openai-compatible";
-  transformersModelId: string;          // "Xenova/multilingual-e5-small"
+  transformersModelId: string;          // "sirasagi62/ruri-v3-30m-ONNX"
   ollamaModelId: string;                // "bge-m3"
   openaiModelId: string;                // "text-embedding-3-small"
   chunker: { maxChars: 800; overlapChars: 100; minChars: 20; includeFrontmatter: true; includeTitle: true };
@@ -622,7 +622,7 @@ interface LocalSettings {
 
 ## 10. 非機能要件
 
-| 項目 | 目標値（基準: Core i5 相当 / 16GB RAM / Transformers + e5-small q8） |
+| 項目 | 目標値（基準: Core i5 相当 / 16GB RAM / Transformers + ruri-v3-30m q8） |
 |------|------|
 | 検索レイテンシ（クエリ埋め込み込み、5 万チャンク） | p50 300ms 以下 |
 | 総当たり検索のみ（10 万チャンク × 384 次元） | 100ms 以下 |
@@ -685,7 +685,7 @@ interface LocalSettings {
 
 | # | 論点 | デフォルト | 備考 |
 |---|------|-----------|------|
-| Q1 | デフォルト埋め込みモデル | `Xenova/multilingual-e5-small` | 品質重視なら e5-base や Ollama `bge-m3`。日本語特化モデル（ruri 系）の ONNX 版が利用可能ならプリセット追加を検討 |
+| Q1 | デフォルト埋め込みモデル | `sirasagi62/ruri-v3-30m-ONNX`（当初は `Xenova/multilingual-e5-small`） | Ruri v3 の ONNX 版が利用可能になったため変更（`docs/decisions.md` D-013）。品質重視なら ruri-v3-130m や Ollama `bge-m3`、英語中心なら e5 |
 | Q2 | ベクトル量子化（int8） | しない | 10 万チャンク超の需要が出たら検討 |
 | Q3 | キーワード検索とのハイブリッド | v1 ではしない | 固有名詞検索に弱い場合の改善策として v2 で BM25 併用を検討 |
 | Q4 | Markdown 以外（PDF・Canvas） | 対象外 | |
@@ -756,7 +756,7 @@ interface LocalSettings {
 ```
 ユーザー: プラグイン有効化
   → onLayoutReady → IndexStorage.load() → インデックスなし
-  → SearchView に「モデルをダウンロード（約120MB）」ボタン表示
+  → SearchView に「モデルをダウンロード（約55MB）」ボタン表示
 ユーザー: ダウンロード承認
   → modelStore がダウンロード（進捗表示）→ Provider.init()
   → 「インデックスを作成（対象: N ノート）」ボタン表示

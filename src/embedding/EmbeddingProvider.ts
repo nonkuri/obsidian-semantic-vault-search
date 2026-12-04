@@ -52,8 +52,12 @@ interface Prefixes {
   passage: string;
 }
 
-/** Model-specific instruction prefixes, matched by substring of the lower-cased model id. */
+/**
+ * Model-specific instruction prefixes, matched by substring of the lower-cased model id.
+ * The first match wins, so more specific keys must come first (e.g. "ruri-v3" before "ruri").
+ */
 const PREFIX_TABLE: [string, Prefixes][] = [
+  ["ruri-v3", { query: "検索クエリ: ", passage: "検索文書: " }],
   ["e5", { query: "query: ", passage: "passage: " }],
   ["nomic-embed", { query: "search_query: ", passage: "search_document: " }],
   ["mxbai-embed-large", { query: "Represent this sentence for searching relevant passages: ", passage: "" }],

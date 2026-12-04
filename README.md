@@ -31,7 +31,7 @@ Google Drive などで同期している Vault でも安全に使えるよう設
 
 | プロバイダ | 説明 |
 |------------|------|
-| **内蔵（Transformers.js）**（デフォルト） | プラグイン内で完全ローカルに計算します。追加のソフトは不要です。初回にモデル（約 120 MB）と実行環境（約 11 MB）を、確認のうえダウンロードします。最初のインデックス作成は、長いノートが多いと時間がかかります（目安: 長い段落で毎秒 5 チャンク前後。[docs/spike-report.md](docs/spike-report.md)）。 |
+| **内蔵（Transformers.js）**（デフォルト） | プラグイン内で完全ローカルに計算します。追加のソフトは不要です。初回にモデル（約 44 MB）と実行環境（約 11 MB）を、確認のうえダウンロードします。デフォルトのモデルは日本語に強い [Ruri v3](https://huggingface.co/cl-nagoya/ruri-v3-30m)（30m）です。設定で Ruri v3 130m（品質重視）や multilingual-e5（英語中心の Vault 向け）に変えられます。インデックス作成の目安は、長い段落で毎秒 16 チャンク前後（Core i7 での実測。[docs/decisions.md](docs/decisions.md) D-013）。 |
 | Ollama | ローカルの [Ollama](https://ollama.com) で埋め込みを計算します。デフォルトのモデルは `bge-m3`。Ollama のインストールが別途必要です。対応 GPU があれば高速です。 |
 | OpenAI 互換 API | `/v1/embeddings` 互換の API を使います。**ノートの本文が外部のサーバーに送信されます。** |
 
@@ -137,7 +137,7 @@ Desktop only.
 
 | Provider | Description |
 |----------|-------------|
-| **Built-in (Transformers.js)** (default) | Runs fully inside the plugin; nothing else to install. The model (about 120 MB) and runtime (about 11 MB) are downloaded on first use, after you confirm. The first indexing run takes a while on vaults with many long notes (roughly 5 chunks per second on long paragraphs; see [docs/spike-report.md](docs/spike-report.md)). |
+| **Built-in (Transformers.js)** (default) | Runs fully inside the plugin; nothing else to install. The model (about 44 MB) and runtime (about 11 MB) are downloaded on first use, after you confirm. The default model is [Ruri v3](https://huggingface.co/cl-nagoya/ruri-v3-30m) (30m), which is strong on Japanese; in the settings you can switch to Ruri v3 130m (higher quality) or multilingual-e5 (better for English-heavy vaults). Indexing runs at roughly 16 chunks per second on long paragraphs (measured on a Core i7; see [docs/decisions.md](docs/decisions.md) D-013). |
 | Ollama | Embeddings are computed by a local [Ollama](https://ollama.com) server. The default model is `bge-m3`. Ollama must be installed separately; fast with a supported GPU. |
 | OpenAI-compatible API | Any API compatible with `/v1/embeddings`. **Your note text is sent to that server.** |
 
