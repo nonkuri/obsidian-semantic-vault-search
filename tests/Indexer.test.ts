@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { QueryTooLongError } from "../src/embedding/EmbeddingProvider";
 import { OllamaProvider } from "../src/embedding/OllamaProvider";
+import { OpenAICompatibleProvider } from "../src/embedding/OpenAICompatibleProvider";
+import { t } from "../src/i18n";
 import { TFile, requestUrl } from "obsidian";
 import { Indexer, type IndexerDeps } from "../src/indexing/Indexer";
 import { migrateSettings } from "../src/settings/settings";
@@ -103,6 +105,25 @@ it("halves documents the server reports as over its context instead of truncatin
   expect(ix.store!.files.get("old.md")).toMatchObject({ status: "indexed", chunkIds: [expect.any(Number), expect.any(Number)] });
 });
 
+it.each(["ollama", "openai"])("retries only the rejected %s request and keeps chunk order", async (api) => {
+  const { scan } = await setup();
+  ix.provider = api === "ollama" ? new OllamaProvider("model", "http://localhost")
+    : new OpenAICompatibleProvider("model", "http://localhost", undefined);
+  const first = Array.from({ length: api === "ollama" ? 16 : 64 }, (_, i) => String(i));
+  ix.provider.fitDocuments = async ([chunk]) => [...first, "tail", "abcd"].map((text) => ({ ...chunk, text, embedText: text }));
+  const calls: string[][] = [];
+  vi.mocked(requestUrl).mockReset().mockImplementation((req) => {
+    const input = JSON.parse((req as { body: string }).body).input as string[];
+    calls.push(input);
+    const response = input.includes("abcd") ? { status: 400, text: "input too long" }
+      : api === "ollama" ? ok(input.length) : { status: 200, json: { data: input.map((_, index) => ({ index, embedding: [1] })) } };
+    return Promise.resolve(response) as ReturnType<typeof requestUrl>;
+  });
+  await scan();
+  expect(calls).toEqual([first, ["tail", "abcd"], ["tail"], ["abcd"], ["ab"], ["cd"]]);
+  expect([...ix.store!.chunks.values()].map((c) => c.preview)).toEqual([...first, "tail", "ab", "cd"]);
+});
+
 it("records other server errors and reports long queries in the user's language", async () => {
   const { scan } = await setup();
   ix.provider = new OllamaProvider("model", "http://localhost");
@@ -131,6 +152,33 @@ it("keeps the previous index when a rebuild cannot write to disk", async () => {
   expect(notice).toHaveBeenCalledWith(expect.stringContaining("EBUSY"), 10000);
   const loaded = (await ix.storage.load())!;
   expect(loaded.store.files.get("old.md")).toMatchObject({ status: "indexed" });
+});
+
+it.each(["rebuild", "resume"])("keeps the backup if the final %s save fails and cleans up after recovery", async (mode) => {
+  const { scan, notice } = await setup();
+  await scan();
+  await ix.save();
+  const save = ix.storage.save.bind(ix.storage);
+  if (mode === "resume") {
+    await ix.storage.backup();
+    ix.store = new VectorStore(1);
+    ix.manifest = await save(ix.manifest!, ix.store);
+  }
+  const spy = vi.spyOn(ix.storage, "save").mockImplementation(async (base, store) => {
+    if (store.files.size) throw new Error("ENOSPC");
+    return save(base, store);
+  });
+  if (mode === "resume") await ix.evaluateIndex();
+  else await ix.rebuild();
+  await vi.waitFor(() => expect(notice).toHaveBeenCalledWith(t("notice.indexSaveFailed"), 10000));
+  expect(notice).not.toHaveBeenCalledWith(t("notice.indexDone", { count: 1 }));
+  expect(await ix.storage.hasBackup()).toBe(true);
+  spy.mockRestore();
+  await ix.evaluateIndex();
+  await ix.queue.whenIdle();
+  await ix["saving"];
+  expect(await ix.storage.hasBackup()).toBe(false);
+  expect((await ix.storage.load())!.store.files.get("old.md")?.status).toBe("indexed");
 });
 
 it("does not touch the index when the settings stop matching during the confirmation", async () => {

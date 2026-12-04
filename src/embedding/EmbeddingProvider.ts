@@ -17,6 +17,8 @@ export interface EmbeddingProvider {
   readonly maxInputChars: number;
   init(onProgress?: (p: InitProgress) => void): Promise<void>;
   fitDocuments?(chunks: ChunkOutput[]): Promise<ChunkOutput[]>;
+  /** Inputs per API request, so length retries don't repeat earlier requests. */
+  readonly requestBatchSize?: number;
   embedDocuments(texts: string[], signal?: AbortSignal): Promise<Float32Array[]>;
   embedQuery(text: string, signal?: AbortSignal): Promise<Float32Array>;
   dispose(): Promise<void>;

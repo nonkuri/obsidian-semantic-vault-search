@@ -21,6 +21,10 @@ export class OllamaProvider implements EmbeddingProvider {
   private _dimensions = 0;
   private legacy = false; // Ollama < 0.3 only has /api/embeddings
 
+  get requestBatchSize(): number {
+    return this.legacy ? 1 : BATCH;
+  }
+
   constructor(
     readonly modelId: string,
     private readonly baseUrl: string,

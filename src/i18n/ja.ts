@@ -103,6 +103,7 @@ const ja: Messages = {
 
   "notice.indexReadOnly": "Semantic Vault Search: インデックスは別の Obsidian プロセスがロック中です。読み取り専用で起動しました。",
   "notice.indexCorrupt": "Semantic Vault Search: インデックスが破損していたため退避しました。再構築してください。",
+  "notice.indexSaveFailed": "Semantic Vault Search: インデックスを保存できませんでした。空き容量と書き込み権限を確認してください。",
   "notice.indexDone": "Semantic Vault Search: インデックス作成が完了しました（{count} ノート）。",
   "notice.indexMismatch": "Semantic Vault Search: インデックスの設定が変更されました（{reason}）。検索パネルから再構築してください。",
   "notice.ollamaMissing": "Semantic Vault Search: {url} で Ollama が見つかりません。Ollama（https://ollama.com）をインストールして「ollama pull {model}」を実行するか、設定で別のプロバイダを選んでください。",

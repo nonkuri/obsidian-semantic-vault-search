@@ -109,6 +109,7 @@ const en = {
   // notices / dialogs
   "notice.indexReadOnly": "Semantic Vault Search: the index is locked by another Obsidian process. Running read-only.",
   "notice.indexCorrupt": "Semantic Vault Search: the index was damaged and has been set aside. Please rebuild it.",
+  "notice.indexSaveFailed": "Semantic Vault Search: could not save the index. Check free disk space and write permissions.",
   "notice.indexDone": "Semantic Vault Search: indexing finished ({count} notes).",
   "notice.indexMismatch": "Semantic Vault Search: index settings changed ({reason}). Rebuild the index from the search panel.",
   "notice.ollamaMissing": "Semantic Vault Search: Ollama was not found at {url}. Install Ollama (https://ollama.com), then run \"ollama pull {model}\", or choose another provider in settings.",

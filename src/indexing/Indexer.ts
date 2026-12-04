@@ -84,6 +84,16 @@ interface Embedded {
  */
 async function embedSplittingOverlong(provider: EmbeddingProvider, chunks: ChunkOutput[]): Promise<Embedded> {
   if (chunks.length === 0) return { chunks, vectors: [] };
+  const limit = provider.requestBatchSize;
+  if (limit && chunks.length > limit) {
+    const out: Embedded = { chunks: [], vectors: [] };
+    for (let i = 0; i < chunks.length; i += limit) {
+      const r = await embedSplittingOverlong(provider, chunks.slice(i, i + limit));
+      out.chunks.push(...r.chunks);
+      out.vectors.push(...r.vectors);
+    }
+    return out;
+  }
   try {
     return { chunks, vectors: await provider.embedDocuments(chunks.map((c) => c.embedText)) };
   } catch (e) {
@@ -421,10 +431,10 @@ export class Indexer {
     }
     this.setStatus({ kind: "ready" });
     if (!this.readOnly) {
+      const store = this.store;
       await this.reconcile();
       if (await this.storage.hasBackup()) {
-        // An interrupted rebuild: drop the backup once the scan has caught up.
-        void this.queue.whenIdle().then(() => this.storage.deleteBackup().catch(() => undefined));
+        void this.finishIndex(store, "resume");
       }
     }
   }
@@ -597,12 +607,25 @@ export class Indexer {
     }
     this.setStatus({ kind: "ready" });
     await this.reconcile();
-    void this.queue.whenIdle().then(() => {
-      if (this.store !== store || this.stopped) return;
-      void this.save();
-      this.deps.notice(t("notice.indexDone", { count: store.files.size }));
-      if (backup) void this.storage.deleteBackup().catch(() => undefined);
+    void this.finishIndex(store, backup ? "rebuild" : "create");
+  }
+
+  private async finishIndex(store: VectorStore, mode: "create" | "rebuild" | "resume"): Promise<void> {
+    const current = () => this.store === store && this.active && !this.stopped && !this.readOnly;
+    await this.queue.whenIdle();
+    if (!current()) return;
+    const saved = this.save();
+    // Serialize cleanup with saves so another rebuild cannot replace the backup mid-deletion.
+    this.saving = saved.then(async (ok) => {
+      if (!current()) return;
+      if (!ok) {
+        this.deps.notice(t("notice.indexSaveFailed"), 10000);
+        return;
+      }
+      if (mode !== "create") await this.storage.deleteBackup().catch((e) => console.warn("[semantic-vault-search] backup cleanup failed", e));
+      if (mode !== "resume" && current()) this.deps.notice(t("notice.indexDone", { count: store.files.size }));
     });
+    await this.saving;
   }
 
   private async recoverFailedStart(e: unknown): Promise<void> {
@@ -858,8 +881,8 @@ export class Indexer {
     }, SAVE_DEBOUNCE_MS);
   }
 
-  save(): Promise<void> {
-    if (this.readOnly || !this.store || !this.manifest) return this.saving;
+  save(): Promise<boolean> {
+    if (this.readOnly || !this.store || !this.manifest) return this.saving.then(() => false);
     const store = this.store;
     this.commitsSinceSave = 0;
     if (this.saveTimer) {
@@ -868,13 +891,18 @@ export class Indexer {
     }
     // Settings may have changed since this store was built.
     const base = { ...this.manifest, vaultName: this.app.vault.getName(), vaultBasePath: this.vaultBasePath() };
-    this.saving = this.saving
+    const saved = this.saving
       .then(() => this.storage.save(base, store))
       .then((m) => {
         if (this.store === store) this.manifest = m;
+        return true;
       })
-      .catch((e) => console.error("[semantic-vault-search] failed to save index", e));
-    return this.saving;
+      .catch((e) => {
+        console.error("[semantic-vault-search] failed to save index", e);
+        return false;
+      });
+    this.saving = saved.then(() => undefined);
+    return saved;
   }
 
   // ---- vault events (called by VaultWatcher) ------------------------------------------

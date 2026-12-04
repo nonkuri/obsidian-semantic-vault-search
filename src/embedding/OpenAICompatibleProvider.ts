@@ -18,6 +18,7 @@ const BATCH = 64;
 export class OpenAICompatibleProvider implements EmbeddingProvider {
   readonly id = "openai-compatible";
   readonly maxInputChars = 8000;
+  readonly requestBatchSize = BATCH;
   private _dimensions = 0;
 
   constructor(
