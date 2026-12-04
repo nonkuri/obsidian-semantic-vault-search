@@ -47,7 +47,10 @@ jobs:
       - name: Build plugin
         run: npm run build
 
+      # Artifact attestations are only available for public repositories (and on GitHub
+      # Enterprise Cloud), so this step is skipped while the repository is private.
       - name: Generate artifact attestation
+        if: ${{ !github.event.repository.private }}
         uses: actions/attest@v4
         with:
           subject-path: |
