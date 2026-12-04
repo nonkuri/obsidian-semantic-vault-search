@@ -134,7 +134,7 @@ Ruri v3 は [cl-nagoya/ruri-v3](https://huggingface.co/cl-nagoya/ruri-v3-30m) �
 - **デスクトップ版専用です。** Node.js のファイル API を使いローカルディスクに書き込むため、iOS・Android 版の Obsidian では動きません。
 - **Markdown ノート（`.md`）のみ**が対象です。PDF・Canvas・画像などの添付ファイルはインデックスしません。埋め込み（`![[...]]`）は展開せず、そのノート自身の本文だけを使います。
 - フロントマターは `tags` と `aliases` だけを使います（「フロントマターの tags/aliases を含める」がオンの場合）。ノートのタイトルは「ノートのタイトルを含める」がオンの場合に各チャンクへ付けます。
-- `.obsidian`・`.trash`・`.git` フォルダは常に除外します。Obsidian の設定フォルダ名を変更している場合は「除外パターン」に追加してください。
+- Obsidian の設定フォルダ（`.obsidian`、または変更後の名前）と `.trash`・`.git` フォルダは常に除外します。
 - 対象・検索範囲の指定は**フォルダ単位**です。個別のファイルを外すには「除外パターン」（`Daily/**`、`**/draft-*.md` などの glob）を使います。
 - 「最大ファイルサイズ」（既定 1,024 KB）を超えるファイルはスキップします。
 - Google Drive の競合コピーと同じ名前の形（同じフォルダに `名前.md` がある `名前 (1).md`）のファイルは、既定で除外します。意図的にそう名付けている場合は「Google Drive の競合コピーを除外」をオフにしてください。
@@ -184,7 +184,7 @@ npm install
 npm run dev      # ウォッチビルド
 npm run build    # 型チェック + 本番ビルド（main.js）
 npm test         # 単体テスト（vitest）
-npm run lint     # eslint
+npm run lint     # eslint（コミュニティディレクトリと同じ eslint-plugin-obsidianmd のルール）
 ```
 
 - 設計資料：[SPEC.md](SPEC.md)、[docs/decisions.md](docs/decisions.md)、[docs/spike-report.md](docs/spike-report.md)、[docs/manual-test.md](docs/manual-test.md)

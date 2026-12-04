@@ -25,7 +25,7 @@ const KEY = "semantic-vault-search:local";
 
 interface LocalStorageApp {
   loadLocalStorage(key: string): string | null;
-  saveLocalStorage(key: string, data: unknown | null): void;
+  saveLocalStorage(key: string, data: unknown): void;
 }
 
 export class LocalSettingsStore {

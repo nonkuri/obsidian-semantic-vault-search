@@ -110,19 +110,19 @@ async function embedSplittingOverlong(provider: EmbeddingProvider, chunks: Chunk
   return out;
 }
 
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(Object.assign(new Error(`timed out after ${ms / 1000}s`), { code: "ETIMEDOUT" })), ms);
+    const timer = window.setTimeout(() => reject(Object.assign(new Error(`timed out after ${ms / 1000}s`), { code: "ETIMEDOUT" })), ms);
     p.then(
       (v) => {
-        clearTimeout(timer);
+        window.clearTimeout(timer);
         resolve(v);
       },
-      (e) => {
-        clearTimeout(timer);
-        reject(e);
+      (e: unknown) => {
+        window.clearTimeout(timer);
+        reject(e instanceof Error ? e : new Error(String(e)));
       },
     );
   });
@@ -144,10 +144,10 @@ export class Indexer {
   vaultVersion = 0;
 
   private listeners = new Set<() => void>();
-  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private saveTimer: number | null = null;
   private saving: Promise<void> = Promise.resolve();
   private commitsSinceSave = 0;
-  private lockTimer: ReturnType<typeof setInterval> | null = null;
+  private lockTimer: number | null = null;
   private eligible: (p: string) => boolean = () => false;
   private filterKey = "";
   private stopped = false;
@@ -237,7 +237,7 @@ export class Indexer {
     }
     this.readOnly = !(await this.storage.acquireLock());
     if (this.readOnly) this.deps.notice(t("notice.indexReadOnly"), 10000);
-    else this.lockTimer = setInterval(() => void this.storage.refreshLock().catch(() => undefined), LOCK_REFRESH_MS);
+    else this.lockTimer = window.setInterval(() => void this.storage.refreshLock().catch(() => undefined), LOCK_REFRESH_MS);
     if (this.deps.local.get().indexingPaused) this.queue.pause();
 
     if (!this.readOnly) await this.maybeAdoptPreviousIndex();
@@ -249,10 +249,10 @@ export class Indexer {
     this.stopped = true;
     this.downloadAbort?.abort();
     this.queue.stop();
-    if (this.lockTimer) clearInterval(this.lockTimer);
+    if (this.lockTimer) window.clearInterval(this.lockTimer);
     this.lockTimer = null;
     if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
+      window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
       await this.save();
     }
@@ -593,7 +593,7 @@ export class Indexer {
     }
     this.setStatus({ kind: "loading" });
     this.queue.clear();
-    if (this.saveTimer) clearTimeout(this.saveTimer);
+    if (this.saveTimer) window.clearTimeout(this.saveTimer);
     this.saveTimer = null;
     await this.saving;
     const store = new VectorStore(provider.dimensions);
@@ -874,8 +874,8 @@ export class Indexer {
 
   scheduleSave(): void {
     if (this.readOnly || this.stopped) return;
-    if (this.saveTimer) clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => {
+    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => {
       this.saveTimer = null;
       void this.save();
     }, SAVE_DEBOUNCE_MS);
@@ -886,7 +886,7 @@ export class Indexer {
     const store = this.store;
     this.commitsSinceSave = 0;
     if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
+      window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
     // Settings may have changed since this store was built.

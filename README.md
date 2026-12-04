@@ -134,7 +134,7 @@ With the built-in provider, nothing leaves your computer after the download. The
 - **Desktop only.** The plugin uses Node.js file APIs and writes to the local disk, so it does not run on Obsidian for iOS or Android.
 - **Markdown notes (`.md`) only.** PDF, Canvas, images and other attachments are not indexed. Embedded notes (`![[...]]`) are not expanded; only the text of the note itself is indexed.
 - From the frontmatter, only `tags` and `aliases` are used (when **Include tags/aliases from front matter** is on). The note title is added to each chunk when **Include note title** is on.
-- The folders `.obsidian`, `.trash` and `.git` are always skipped. If you renamed Obsidian's configuration folder, add it to **Exclude patterns**.
+- Obsidian's configuration folder (`.obsidian`, or the name you chose) and the `.trash` and `.git` folders are always skipped.
 - Scopes are chosen **by folder**. To leave out single files, use **Exclude patterns** (globs such as `Daily/**` or `**/draft-*.md`).
 - Files larger than **Maximum file size** (1,024 KB by default) are skipped.
 - Files named like a Google Drive conflict copy (`Name (1).md` next to `Name.md` in the same folder) are skipped by default. Turn off **Exclude Google Drive conflict copies** if you name notes that way on purpose.
@@ -184,7 +184,7 @@ npm install
 npm run dev      # watch build
 npm run build    # type check + production build (main.js)
 npm test         # unit tests (vitest)
-npm run lint     # eslint
+npm run lint     # eslint with the Community directory's rules (eslint-plugin-obsidianmd)
 ```
 
 - Design documents (in Japanese): [SPEC.md](SPEC.md), [docs/decisions.md](docs/decisions.md), [docs/spike-report.md](docs/spike-report.md), [docs/manual-test.md](docs/manual-test.md)

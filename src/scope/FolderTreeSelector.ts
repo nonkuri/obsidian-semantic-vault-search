@@ -47,7 +47,7 @@ export class FolderTreeSelector {
   private filter = "";
   private visible: Set<string> | null = null; // filter result (matches + ancestors)
   private focused = "";
-  private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private refreshTimer: number | null = null;
 
   constructor(private readonly opts: FolderTreeSelectorOptions) {
     const persisted = opts.persistExpandedKey ? opts.expandedStore?.get(opts.persistExpandedKey) : undefined;
@@ -79,8 +79,8 @@ export class FolderTreeSelector {
 
   /** Rebuild after the vault's folder structure changed (debounced 200 ms). */
   refresh(): void {
-    if (this.refreshTimer) clearTimeout(this.refreshTimer);
-    this.refreshTimer = setTimeout(() => {
+    if (this.refreshTimer) window.clearTimeout(this.refreshTimer);
+    this.refreshTimer = window.setTimeout(() => {
       this.refreshTimer = null;
       this.refreshNow();
     }, 200);
@@ -101,7 +101,7 @@ export class FolderTreeSelector {
   }
 
   destroy(): void {
-    if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    if (this.refreshTimer) window.clearTimeout(this.refreshTimer);
     this.opts.container.empty();
     this.rows.clear();
     this.rootEl = null;

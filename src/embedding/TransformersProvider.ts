@@ -23,7 +23,7 @@ export interface DownloadPlan {
 }
 
 interface Pending {
-  resolve: (v: any) => void;
+  resolve: (v: unknown) => void;
   reject: (e: Error) => void;
 }
 
@@ -162,7 +162,7 @@ export class TransformersProvider implements EmbeddingProvider {
     if (!this.worker) return Promise.reject(new ProviderUnavailableError("worker not started"));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
       this.post({ ...msg, id } as MainToWorker, transfer);
     });
   }
@@ -228,7 +228,7 @@ export class TransformersProvider implements EmbeddingProvider {
       }
       const w = this.worker;
       // Give the worker a moment to release the session, then make sure it is gone.
-      setTimeout(() => w.terminate(), 500);
+      window.setTimeout(() => w.terminate(), 500);
     }
     this.worker = null;
     this.failAll(new ProviderUnavailableError("disposed"));

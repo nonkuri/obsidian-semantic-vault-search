@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
-import { compileEligibility, compileExcludePatterns, globToRegExp, isDriveConflictCopy } from "../src/indexing/filters";
+import { compileEligibility, compileExcludePatterns, globToRegExp, isDriveConflictCopy, setConfigDir } from "../src/indexing/filters";
 import { defaultIndexRoot, normalizeBasePath, sanitizeVaultName, validateIndexRoot, vaultKey } from "../src/store/paths";
 import { migrateSettings, DEFAULT_SETTINGS } from "../src/settings/settings";
 import en from "../src/i18n/en";
@@ -30,7 +30,10 @@ describe("filters", () => {
     const el = compileEligibility({ excludePatterns: [], excludeDriveConflictCopies: true }, exists);
     expect(el("Notes/Plan (1).md")).toBe(false);
     expect(el("Notes/Plan.md")).toBe(true);
-    expect(el(".obsidian/x.md")).toBe(false);
+    expect(el(".git/x.md")).toBe(false);
+    expect(el(".config/x.md")).toBe(true);
+    setConfigDir(".config");
+    expect(el(".config/x.md")).toBe(false);
     expect(el("a.canvas")).toBe(false);
   });
 });
@@ -88,7 +91,7 @@ describe("settings & i18n", () => {
 
 describe("ORT runtime pin", () => {
   it("pinned version and SHA-256 match the bundled onnxruntime-web", () => {
-    const pkg = JSON.parse(readFileSync(new URL("../node_modules/onnxruntime-web/package.json", import.meta.url), "utf8"));
+    const pkg = JSON.parse(readFileSync(new URL("../node_modules/onnxruntime-web/package.json", import.meta.url), "utf8")) as { version: string };
     expect(modelStoreSrc).toContain(`ORT_VERSION = "${pkg.version}"`);
     const wasm = readFileSync(new URL("../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm", import.meta.url));
     const sha = createHash("sha256").update(wasm).digest("hex");

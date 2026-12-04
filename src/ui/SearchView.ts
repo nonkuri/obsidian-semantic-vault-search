@@ -21,14 +21,14 @@ export class SearchView extends ItemView {
   private resultsEl!: HTMLElement;
   private tree: FolderTreeSelector | null = null;
   private scopeOpen = false;
-  private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private debounceTimer: number | null = null;
   private abort: AbortController | null = null;
   private lastQuery = "";
   private lastVector: Float32Array | null = null;
   private excludePaths: string[] = [];
   private lastHits: SearchHit[] | null = null;
   private lastStoreVersion = -1;
-  private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private refreshTimer: number | null = null;
   private unsubscribe: (() => void) | null = null;
   private relatedTo: string | null = null;
 
@@ -80,7 +80,7 @@ export class SearchView extends ItemView {
     this.scopeBodyEl = scope.createDiv({ cls: "svs-scope-body" });
     const presetRow = this.scopeBodyEl.createDiv({ cls: "svs-preset-row" });
     this.presetSelect = presetRow.createEl("select", { cls: "dropdown svs-preset-select", attr: { "aria-label": t("view.preset") } });
-    this.presetSelect.addEventListener("change", () => this.onPresetSelected());
+    this.presetSelect.addEventListener("change", () => void this.onPresetSelected());
     const treeEl = this.scopeBodyEl.createDiv({ cls: "svs-scope-tree" });
     this.tree = new FolderTreeSelector({
       container: treeEl,
@@ -111,8 +111,8 @@ export class SearchView extends ItemView {
     this.unsubscribe?.();
     this.abort?.abort();
     this.tree?.destroy();
-    if (this.debounceTimer) clearTimeout(this.debounceTimer);
-    if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    if (this.debounceTimer) window.clearTimeout(this.debounceTimer);
+    if (this.refreshTimer) window.clearTimeout(this.refreshTimer);
   }
 
   // ---- external hooks -----------------------------------------------------------------
@@ -248,13 +248,13 @@ export class SearchView extends ItemView {
   // ---- searching ----------------------------------------------------------------------
 
   private onInput(): void {
-    if (this.debounceTimer) clearTimeout(this.debounceTimer);
+    if (this.debounceTimer) window.clearTimeout(this.debounceTimer);
     if (!this.plugin.settings.searchAsYouType) return;
-    this.debounceTimer = setTimeout(() => this.runSearch(this.inputEl.value, false), this.plugin.settings.searchDebounceMs);
+    this.debounceTimer = window.setTimeout(() => this.runSearch(this.inputEl.value, false), this.plugin.settings.searchDebounceMs);
   }
 
   private runSearch(query: string, force: boolean): void {
-    if (this.debounceTimer) clearTimeout(this.debounceTimer);
+    if (this.debounceTimer) window.clearTimeout(this.debounceTimer);
     const q = query.trim();
     if (!force && q === this.lastQuery && this.lastHits) return;
     this.relatedTo = null;
@@ -309,7 +309,7 @@ export class SearchView extends ItemView {
   /** Coalesce indexer updates. */
   private scheduleRefresh(): void {
     if (this.refreshTimer) return;
-    this.refreshTimer = setTimeout(() => {
+    this.refreshTimer = window.setTimeout(() => {
       this.refreshTimer = null;
       this.renderState();
       this.tree?.updateStates();

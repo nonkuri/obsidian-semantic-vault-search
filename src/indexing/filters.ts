@@ -1,7 +1,13 @@
 // File eligibility rules (SPEC §8.1). Pure logic.
 
-/** Folders never shown or indexed. */
-export const ALWAYS_HIDDEN_FOLDERS = new Set([".obsidian", ".trash", ".git"]);
+/** Folders never shown or indexed, besides Obsidian's configuration folder. */
+const BASE_HIDDEN_FOLDERS = [".trash", ".git"];
+let hiddenFolders = new Set(BASE_HIDDEN_FOLDERS);
+
+/** Hide the vault's configuration folder (`Vault#configDir`; the user can rename it). */
+export function setConfigDir(configDir: string): void {
+  hiddenFolders = new Set([...BASE_HIDDEN_FOLDERS, configDir]);
+}
 
 /** Convert a glob (`**`, `*`, `?`) to a RegExp matching a vault-relative path. */
 export function globToRegExp(glob: string): RegExp {
@@ -37,13 +43,13 @@ export function compileExcludePatterns(patterns: string[]): (path: string) => bo
   };
 }
 
-/** True if any folder component of the path is always hidden (.obsidian, .trash, .git). */
+/** True if any folder component of the path is always hidden (config folder, .trash, .git). */
 export function inHiddenFolder(path: string): boolean {
-  return path.split("/").some((part, i, arr) => i < arr.length - 1 && ALWAYS_HIDDEN_FOLDERS.has(part));
+  return path.split("/").some((part, i, arr) => i < arr.length - 1 && hiddenFolders.has(part));
 }
 
 export function isHiddenFolderPath(folderPath: string): boolean {
-  return folderPath.split("/").some((part) => ALWAYS_HIDDEN_FOLDERS.has(part));
+  return folderPath.split("/").some((part) => hiddenFolders.has(part));
 }
 
 const CONFLICT_RE = / \((\d+)\)\.md$/;

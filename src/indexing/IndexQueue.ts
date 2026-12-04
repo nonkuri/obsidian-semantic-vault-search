@@ -28,7 +28,7 @@ export interface QueueProgress {
 
 interface Waiting {
   op: QueueOp;
-  timer: ReturnType<typeof setTimeout>;
+  timer: number;
 }
 
 interface InFlight<P> {
@@ -111,7 +111,7 @@ export class IndexQueue<P> {
       this.pump();
       return;
     }
-    const timer = setTimeout(() => {
+    const timer = window.setTimeout(() => {
       this.waiting.delete(key);
       // Edits made by the user go ahead of bulk work.
       this.ready.unshift(op);
@@ -130,7 +130,7 @@ export class IndexQueue<P> {
     for (const k of keys) {
       const w = this.waiting.get(k);
       if (w) {
-        clearTimeout(w.timer);
+        window.clearTimeout(w.timer);
         this.waiting.delete(k);
       }
     }
@@ -142,7 +142,7 @@ export class IndexQueue<P> {
   private cancelPath(path: string): QueueOp | undefined {
     const w = this.waiting.get(path);
     if (w) {
-      clearTimeout(w.timer);
+      window.clearTimeout(w.timer);
       this.waiting.delete(path);
       return w.op;
     }
@@ -164,7 +164,7 @@ export class IndexQueue<P> {
   }
 
   clear(): void {
-    for (const w of this.waiting.values()) clearTimeout(w.timer);
+    for (const w of this.waiting.values()) window.clearTimeout(w.timer);
     this.waiting.clear();
     this.ready = [];
     this.preparing = [];
@@ -187,7 +187,7 @@ export class IndexQueue<P> {
   /** Flush debounce timers so waiting ops become ready now. */
   flushDebounced(): void {
     for (const [k, w] of this.waiting) {
-      clearTimeout(w.timer);
+      window.clearTimeout(w.timer);
       this.waiting.delete(k);
       this.ready.unshift(w.op);
     }

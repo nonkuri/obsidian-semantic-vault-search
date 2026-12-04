@@ -135,7 +135,6 @@ const ja: Messages = {
   "dialog.create.body": "{count} 件のノートをインデックス化します（推定 {minutes} 分）。処理中も作業を続けられます。",
   "dialog.create.confirm": "作成",
 
-  "settings.heading": "Semantic Vault Search",
   "settings.byline": "作者: nonkuri",
   "settings.section.provider": "埋め込み",
   "settings.provider": "埋め込みプロバイダ",

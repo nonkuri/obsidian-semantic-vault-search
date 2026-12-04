@@ -142,7 +142,6 @@ const en = {
   "dialog.create.confirm": "Create",
 
   // settings
-  "settings.heading": "Semantic Vault Search",
   "settings.byline": "by nonkuri",
   "settings.section.provider": "Embedding",
   "settings.provider": "Embedding provider",

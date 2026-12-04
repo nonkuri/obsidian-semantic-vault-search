@@ -33,7 +33,7 @@ export class SearchModal extends SuggestModal<SearchHit> {
     const my = ++this.seq;
     this.abort?.abort();
     // Debounce keystrokes: only the latest query is embedded.
-    await new Promise((r) => setTimeout(r, this.plugin.settings.searchDebounceMs));
+    await new Promise((r) => window.setTimeout(r, this.plugin.settings.searchDebounceMs));
     if (my !== this.seq) return [];
     const ctrl = new AbortController();
     this.abort = ctrl;

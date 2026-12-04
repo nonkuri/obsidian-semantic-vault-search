@@ -62,7 +62,7 @@ export class TextPromptModal extends Modal {
       tx.inputEl.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && value.trim()) this.finish(value.trim());
       });
-      setTimeout(() => tx.inputEl.focus(), 0);
+      window.setTimeout(() => tx.inputEl.focus(), 0);
     });
     s.settingEl.addClass("svs-prompt");
     new Setting(this.contentEl)
@@ -100,7 +100,7 @@ export function confirmDownload(app: App, plan: DownloadPlan, dir: string): Prom
       const li = ul.createEl("li");
       li.createEl("code", { text: file.path });
       li.appendText(` — ${formatBytes(file.size)}`);
-      li.createEl("div", { cls: "svs-muted", text: file.url });
+      li.createDiv({ cls: "svs-muted", text: file.url });
     }
     f.createEl("p", { text: t("dialog.download.total", { size: formatBytes(plan.totalBytes) }) });
   });

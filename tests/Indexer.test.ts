@@ -84,7 +84,7 @@ it("labels a record invalidated by a title change", async () => {
   ix.providerReady = false; // the re-embedding cannot run yet
   Object.assign(file, { path: "new.md", basename: "new" });
   ix.queue.pushMany([{ kind: "rename", oldPath: "old.md", path: "new.md" }]);
-  await vi.waitFor(() => expect(ix.store!.files.get("new.md")).toMatchObject({ status: "failed", error: expect.stringContaining("renamed") }));
+  await vi.waitFor(() => expect(ix.store!.files.get("new.md")).toMatchObject({ status: "failed", error: expect.stringContaining("renamed") as string }));
   ix.queue.clear();
 });
 
@@ -99,8 +99,8 @@ it("halves documents the server reports as over its context instead of truncatin
   request.mockResolvedValueOnce({ status: 400, text: '{"error":"the input length exceeds the context length"}' } as Response);
   request.mockResolvedValue(ok(1));
   await scan();
-  expect(request.mock.calls[0][0]).toMatchObject({ body: expect.stringContaining('"truncate":false') });
-  const halves = request.mock.calls.slice(1).map((c) => JSON.parse((c[0] as { body: string }).body).input[0] as string);
+  expect(request.mock.calls[0][0]).toMatchObject({ body: expect.stringContaining('"truncate":false') as string });
+  const halves = request.mock.calls.slice(1).map((c) => (JSON.parse((c[0] as { body: string }).body) as { input: string[] }).input[0]);
   expect(halves).toEqual(["old\n" + "a".repeat(300), "old\n" + "a".repeat(300)]);
   expect(ix.store!.files.get("old.md")).toMatchObject({ status: "indexed", chunkIds: [expect.any(Number), expect.any(Number)] });
 });
@@ -113,7 +113,7 @@ it.each(["ollama", "openai"])("retries only the rejected %s request and keeps ch
   ix.provider.fitDocuments = async ([chunk]) => [...first, "tail", "abcd"].map((text) => ({ ...chunk, text, embedText: text }));
   const calls: string[][] = [];
   vi.mocked(requestUrl).mockReset().mockImplementation((req) => {
-    const input = JSON.parse((req as { body: string }).body).input as string[];
+    const input = (JSON.parse((req as { body: string }).body) as { input: string[] }).input;
     calls.push(input);
     const response = input.includes("abcd") ? { status: 400, text: "input too long" }
       : api === "ollama" ? ok(input.length) : { status: 200, json: { data: input.map((_, index) => ({ index, embedding: [1] })) } };
@@ -133,7 +133,7 @@ it("records other server errors and reports long queries in the user's language"
   request.mockResolvedValueOnce(ok(1)); // health check
   await scan();
   expect(request).toHaveBeenCalledTimes(2);
-  expect(ix.store!.files.get("old.md")).toMatchObject({ status: "failed", error: expect.stringContaining("invalid input") });
+  expect(ix.store!.files.get("old.md")).toMatchObject({ status: "failed", error: expect.stringContaining("invalid input") as string });
   request.mockResolvedValueOnce({ status: 400, text: "input length exceeds the context length" } as Response);
   await expect(ix.embedQuery("long")).rejects.toBeInstanceOf(QueryTooLongError);
 });

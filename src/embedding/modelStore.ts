@@ -173,7 +173,7 @@ export class ModelStore {
   async read(spec: ModelSpec, rel: string): Promise<ArrayBuffer | null> {
     try {
       const buf = await fs.readFile(this.filePath(spec, rel));
-      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
     } catch {
       return null;
     }

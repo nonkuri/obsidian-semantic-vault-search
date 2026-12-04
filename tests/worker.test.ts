@@ -34,7 +34,7 @@ it("checks prefixes and special tokens against the smaller limit in the worker",
     ] });
     expect(messages.pop()).toMatchObject({ type: "fitted", chunks: [{ text: "あい" }, { text: "うえお" }] });
     await send({ type: "embed", id: 3, texts: ["123456789"], priority: "high" });
-    expect(messages.pop()).toMatchObject({ type: "error", message: expect.stringContaining("token limit") });
+    expect(messages.pop()).toMatchObject({ type: "error", message: expect.stringContaining("token limit") as string });
   } finally {
     blob.mockRestore();
     vi.unstubAllGlobals();

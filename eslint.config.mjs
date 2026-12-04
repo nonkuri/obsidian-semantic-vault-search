@@ -1,16 +1,25 @@
-import js from "@eslint/js";
-import tseslint from "typescript-eslint";
+// Uses the same rules as the Community directory's automated review (eslint-plugin-obsidianmd).
+// Run from the project root (`npm run lint`) so manifest.json, package.json and LICENSE are checked too.
+import { defineConfig, globalIgnores } from "eslint/config";
+import obsidianmd from "eslint-plugin-obsidianmd";
 
-export default tseslint.config(
-  { ignores: ["main.js", "node_modules/**", "*.mjs"] },
-  js.configs.recommended,
-  ...tseslint.configs.recommended,
+export default defineConfig([
+  // Build output and Node build/test tooling are not plugin code.
+  globalIgnores(["node_modules", "main.js", "esbuild.config.mjs", "eslint.config.mjs", "vitest.config.ts", "docs", ".claude"]),
+  ...obsidianmd.configs.recommended,
   {
-    languageOptions: { parserOptions: { project: false } },
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+  },
+  {
+    files: ["**/*.ts"],
     rules: {
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
-      "@typescript-eslint/no-explicit-any": "off",
       "no-constant-condition": ["error", { checkLoops: false }],
     },
   },
-);
+]);

@@ -41,7 +41,7 @@ async function renameWithRetry(from: string, to: string): Promise<void> {
     } catch (e) {
       last = e;
       // Windows: antivirus / indexers can hold the target briefly (EPERM/EBUSY/EACCES).
-      await new Promise((r) => setTimeout(r, 50 * (i + 1)));
+      await new Promise((r) => window.setTimeout(r, 50 * (i + 1)));
     }
   }
   throw last;
@@ -92,7 +92,7 @@ export class IndexStorage {
   async load(): Promise<LoadedIndex | null> {
     const manifest = await this.readManifest();
     if (!manifest) return null;
-    if (manifest.formatVersion !== 1) throw new CorruptIndexError(`unsupported formatVersion ${manifest.formatVersion}`);
+    if (manifest.formatVersion !== 1) throw new CorruptIndexError(`unsupported formatVersion ${String((manifest as { formatVersion: unknown }).formatVersion)}`);
     const readJson = async <T>(name: string): Promise<T> => {
       try {
         return JSON.parse(await fs.readFile(this.file(name), "utf8")) as T;

@@ -65,12 +65,25 @@ interface Task {
   seq: number;
 }
 
+/** The parts of Transformers.js' ONNX Runtime settings this worker sets. */
+interface OnnxWasmEnv {
+  wasm: { wasmPaths?: unknown; wasmBinary?: ArrayBuffer; numThreads?: number; proxy?: boolean };
+}
+
+/** A Transformers.js download progress event (only the fields used here). */
+interface ProgressInfo {
+  status?: string;
+  file?: string;
+  loaded?: number;
+  total?: number;
+}
+
 let extractor: FeatureExtractionPipeline | null = null;
 function fits(input: string): boolean {
   if (!extractor) throw new Error("model not initialized");
   const { tokenizer, model } = extractor;
-  const limits = [tokenizer.model_max_length, model.config.max_position_embeddings]
-    .filter((n) => Number.isSafeInteger(n) && n > 0);
+  const limits = [tokenizer.model_max_length as unknown, model.config.max_position_embeddings as unknown]
+    .filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0);
   if (!limits.length) throw new Error("Missing model token limit");
   return tokenizer.encode(input, { add_special_tokens: true }).length <= Math.min(...limits);
 }
@@ -130,7 +143,7 @@ async function pump(): Promise<void> {
 
 // Surface otherwise-silent failures (e.g. inside ORT initialization) to the main thread.
 ctx.addEventListener("unhandledrejection", (ev: PromiseRejectionEvent) => {
-  const r = ev.reason;
+  const r: unknown = ev.reason;
   post({ type: "error", id: -1, message: r instanceof Error ? `${r.message}
 ${r.stack ?? ""}` : String(r) });
 });
@@ -156,7 +169,7 @@ ctx.onmessage = async (ev: MessageEvent<MainToWorker>) => {
     case "init": {
       try {
         const t0 = performance.now();
-        const onnx = env.backends.onnx as any;
+        const onnx = env.backends.onnx as unknown as OnnxWasmEnv;
         // Transformers.js points wasmPaths at jsDelivr by default. Replace it with the inlined
         // glue module; wasmBinary (downloaded and verified by the main thread) avoids any fetch.
         onnx.wasm.wasmPaths = {
@@ -170,12 +183,12 @@ ctx.onmessage = async (ev: MessageEvent<MainToWorker>) => {
         extractor = (await makePipeline("feature-extraction", msg.modelId, {
           dtype: msg.dtype,
           device: "wasm",
-          progress_callback: (p: any) => {
+          progress_callback: (p: ProgressInfo | null | undefined) => {
             if (p && p.status === "progress") {
               post({ type: "progress", file: String(p.file), loaded: p.loaded ?? 0, total: p.total ?? 0 });
             }
           },
-        })) as FeatureExtractionPipeline;
+        }));
         const probe = await extractor(["probe"], { pooling: "mean", normalize: true });
         const dimensions = probe.dims[probe.dims.length - 1];
         post({ type: "ready", id: msg.id, dimensions, loadMs: performance.now() - t0 });

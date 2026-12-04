@@ -29,7 +29,7 @@ GitHub のリポジトリで **Settings → Actions → General → Workflow per
    - `package.json` の `version`
    - `versions.json` に `"<新バージョン>": "<minAppVersion>"` を追加
 3. `minAppVersion` を見直す。新しく使い始めた Obsidian API があれば、その API が入ったバージョン以上にする（`versions.json` の値も合わせる）。
-4. ローカルで確認する。
+4. ローカルで確認する（`npm run lint` はエラー 0 件であること）。
 
    ```
    npm test
@@ -85,7 +85,7 @@ GitHub のリポジトリで **Settings → Actions → General → Workflow per
 - [x] `description`：250 文字以内（194 文字）、動詞で始まり、ピリオドで終わり、絵文字・特殊文字なし（以前の版にあった en dash「–」は削除した）
 - [x] `isDesktopOnly: true`（Node.js の `fs`・`path`・`os`・`crypto` と Electron を使うため必須）
 - [x] `fundingUrl` なし（寄付を受け付けないため）
-- [x] `minAppVersion: 1.5.0`（`eslint-plugin-obsidianmd` の `no-unsupported-api` で、これより新しい API の使用は検出されなかった）
+- [x] `minAppVersion: 1.5.0`（`npm run lint` の `no-unsupported-api` で、これより新しい API の使用は検出されない）
 - [ ] 申請前に、`id` が既存のプラグインと重複していないことを [community.obsidian.md/plugins](https://community.obsidian.md/plugins) で確認する
 
 ### 開発者ポリシー
@@ -119,41 +119,20 @@ GitHub のリポジトリで **Settings → Actions → General → Workflow per
 
 指摘を受けた場合の代替案：`.wasm` を `main.js` に埋め込む（esbuild の `binary` ローダー）。`main.js` は約 0.7 MB から約 15 MB（base64 化のため）に増えるが、モデル以外の実行コードはすべてリリースに含まれる。Obsidian が配布するのは `main.js`・`manifest.json`・`styles.css` の 3 ファイルだけなので、`.wasm` を別ファイルとしてリリースに添付する方法は使えない。
 
-### 4.2 自動審査（eslint-plugin-obsidianmd）の検出結果
+### 4.2 自動審査（eslint-plugin-obsidianmd）
 
-自動審査は Obsidian 公式の [`eslint-plugin-obsidianmd`](https://www.npmjs.com/package/eslint-plugin-obsidianmd) に基づくと考えられる。2026-12-05 に `0.6.0` の `recommended` 設定（tests/ を除く）でこのリポジトリを検査した結果は次のとおり。審査ボットの実際の設定はこれと異なる可能性がある。
+自動審査は Obsidian 公式の [`eslint-plugin-obsidianmd`](https://www.npmjs.com/package/eslint-plugin-obsidianmd) に基づくと考えられる。このリポジトリの `npm run lint` は同じ `recommended` 設定でプロジェクトルート全体（`manifest.json`・`package.json`・`LICENSE`・`tests/` を含む）を検査する。**エラーは 0 件にしてから提出すること。**
 
-**エラー（21 件）**
+2026-12-05 時点（`eslint-plugin-obsidianmd` 0.6.0）で、エラー 21 件と警告の大半を修正済み。残っている警告は次の 3 件で、どれも Obsidian 1.13.0 で入った API を使えば消えるが、`minAppVersion` が 1.5.0 のため意図的に残している。
 
-| ルール | 件数 | 場所 | 内容 |
-|--------|------|------|------|
-| `obsidianmd/settings-tab/no-manual-html-headings` | 1 | `src/settings/SettingTab.ts:52` | 設定画面の先頭に `h2` 見出し（プラグイン名）を作っている。ガイドラインでも「設定画面の最上位に見出しを置かない」とされる。削除する |
-| `@typescript-eslint/no-unsafe-*` | 13 | `src/embedding/transformers.worker.ts` | `any` 値のメンバーアクセス・代入・スプレッド |
-| `@typescript-eslint/no-unnecessary-type-assertion` | 2 | `modelStore.ts:176`、`transformers.worker.ts:170` | 不要な型アサーション |
-| `obsidianmd/no-misused-promises` | 1 | `src/ui/SearchView.ts:83` | void を期待する引数に Promise を返す関数 |
-| `@typescript-eslint/prefer-promise-reject-errors` | 1 | `src/indexing/Indexer.ts:125` | Error 以外で reject |
-| `@typescript-eslint/no-redundant-type-constituents` | 1 | `src/settings/localSettings.ts:28` | `unknown` を含む union |
-| `@typescript-eslint/restrict-template-expressions` | 1 | `src/store/IndexStorage.ts:95` | `never` 型をテンプレート文字列に埋め込み |
-| `depend/ban-dependencies` | 1 | `package.json` | `builtin-modules` は Node 標準の `module.builtinModules` で置き換え可能（`esbuild.config.mjs` は既に `node:module` を使っているので削除できる） |
+| ルール | 場所 | 残している理由 |
+|--------|------|----------------|
+| `@typescript-eslint/no-deprecated`（`setWarning`） | `src/ui/dialogs.ts`、`src/ui/IndexStatusModal.ts` | 後継の `setDestructive()` は 1.13.0 以降。`setWarning()` は非推奨だが動作する |
+| `obsidianmd/settings-tab/prefer-setting-definitions` | `src/settings/SettingTab.ts` | `getSettingDefinitions()`（設定検索への対応）は 1.13.0 以降 |
 
-**警告（主なもの）**
+`minAppVersion` を 1.13.0 以上に上げるときに、あわせて対応する。
 
-| ルール | 件数 | 内容 |
-|--------|------|------|
-| `obsidianmd/prefer-window-timers` | 36 | `setTimeout` などは `window.setTimeout` を使う（ポップアウトウィンドウ対応） |
-| `obsidianmd/prefer-create-el` | 3 | `createEl("div")` は `createDiv()` に |
-| `@typescript-eslint/no-deprecated` | 2 | `ButtonComponent.setWarning` は非推奨。`setDestructive` に |
-| `obsidianmd/hardcoded-config-path` | 1 | `src/indexing/filters.ts` の `.obsidian` 固定。設定フォルダ名は `Vault#configDir` で取得する |
-| `obsidianmd/settings-tab/prefer-setting-definitions` | 1 | `getSettingDefinitions()` 未実装のため、Obsidian の設定検索に項目が出ない |
-| `@typescript-eslint/no-explicit-any` | 3 | 明示的な `any` |
-
-再現手順：
-
-```
-npm i -D eslint-plugin-obsidianmd typescript-eslint
-```
-
-`eslint.config.mjs` を `obsidianmd.configs.recommended`（README の例）に切り替え、プロジェクトルートで `npx eslint .` を実行する（`manifest.json`・`package.json`・`LICENSE` も検査対象になるため、`src` だけを指定しない）。TypeScript 7 では動かないので TypeScript 5 系のままにする。
+注意：審査ボットの実際の設定はこの `recommended` と異なる可能性がある。TypeScript 7 では `typescript-eslint` が動かないため、TypeScript は 5 系のままにする。
 
 ### 4.3 その他のガイドライン
 
@@ -165,3 +144,5 @@ npm i -D eslint-plugin-obsidianmd typescript-eslint
 - `innerHTML` 不使用、外部通信は `requestUrl`：OK
 - `onunload` でリーフを detach しない：OK
 - `console.log` なし（`console.warn` のみ）：OK
+- タイマーは `window.setTimeout` などを使う（ポップアウトウィンドウ対応）：OK。テストでは `tests/setup.ts` が Node のグローバルを `window` として使えるようにしている
+- 設定フォルダ名を `.obsidian` に固定しない（`Vault#configDir` を使う）：OK

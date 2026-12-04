@@ -49,8 +49,7 @@ export class SettingTab extends PluginSettingTab {
     containerEl.empty();
     containerEl.addClass("svs-settings");
 
-    containerEl.createEl("h2", { text: t("settings.heading") });
-    containerEl.createEl("div", { cls: "svs-muted", text: t("settings.byline") });
+    containerEl.createDiv({ cls: "svs-muted", text: t("settings.byline") });
 
     // ---- provider ----
     new Setting(containerEl).setName(t("settings.section.provider")).setHeading();

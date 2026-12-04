@@ -8,7 +8,7 @@ import { statusText } from "./StatusBar";
 
 export class IndexStatusModal extends Modal {
   private unsubscribe: (() => void) | null = null;
-  private timer: ReturnType<typeof setTimeout> | null = null;
+  private timer: number | null = null;
 
   constructor(private readonly plugin: SemanticVaultSearchPlugin) {
     super(plugin.app);
@@ -19,7 +19,7 @@ export class IndexStatusModal extends Modal {
     void this.draw();
     this.unsubscribe = this.plugin.indexer.onChange(() => {
       if (this.timer) return;
-      this.timer = setTimeout(() => {
+      this.timer = window.setTimeout(() => {
         this.timer = null;
         void this.draw();
       }, 500);
@@ -28,7 +28,7 @@ export class IndexStatusModal extends Modal {
 
   onClose(): void {
     this.unsubscribe?.();
-    if (this.timer) clearTimeout(this.timer);
+    if (this.timer) window.clearTimeout(this.timer);
     this.contentEl.empty();
   }
 
@@ -67,7 +67,7 @@ export class IndexStatusModal extends Modal {
           void this.plugin.openHit(f.path, null, false);
           this.close();
         });
-        if (f.error) li.createEl("div", { cls: "svs-muted", text: f.error });
+        if (f.error) li.createDiv({ cls: "svs-muted", text: f.error });
       }
     }
 

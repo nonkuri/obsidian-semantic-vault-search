@@ -5,7 +5,7 @@ import { setLanguage, t } from "./i18n";
 import { Indexer } from "./indexing/Indexer";
 import { VaultWatcher } from "./indexing/VaultWatcher";
 import type { ExpandedStore } from "./scope/FolderTreeSelector";
-import { isHiddenFolderPath, compileExcludePatterns } from "./indexing/filters";
+import { isHiddenFolderPath, compileExcludePatterns, setConfigDir } from "./indexing/filters";
 import { removePath, renamePath, type ScopeRules } from "./scope/ScopeRules";
 import { LocalSettingsStore } from "./settings/localSettings";
 import { migrateSettings, type PluginSettings } from "./settings/settings";
@@ -24,7 +24,7 @@ export default class SemanticVaultSearchPlugin extends Plugin {
   indexer!: Indexer;
   expandedStore!: ExpandedStore;
   private statusBar!: StatusBar;
-  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private saveTimer: number | null = null;
   private presetCommandIds: string[] = [];
   private countCache: { key: string; map: Map<string, { indexed: number; total: number }> } | null = null;
   private folderCache: { key: number; paths: string[] } | null = null;
@@ -32,6 +32,7 @@ export default class SemanticVaultSearchPlugin extends Plugin {
   async onload(): Promise<void> {
     this.settings = migrateSettings(await this.loadData());
     setLanguage(this.settings.language);
+    setConfigDir(this.app.vault.configDir);
     this.local = new LocalSettingsStore(this.app);
     this.expandedStore = {
       get: (k) => this.local.get().treeExpanded[k],
@@ -53,10 +54,10 @@ export default class SemanticVaultSearchPlugin extends Plugin {
 
     this.statusBar = new StatusBar(this.addStatusBarItem(), () => this.indexer, () => new IndexStatusModal(this).open());
     this.statusBar.update();
-    let statusTimer: ReturnType<typeof setTimeout> | null = null;
+    let statusTimer: number | null = null;
     this.indexer.onChange(() => {
       if (statusTimer) return;
-      statusTimer = setTimeout(() => {
+      statusTimer = window.setTimeout(() => {
         statusTimer = null;
         this.statusBar.update();
       }, 250);
@@ -81,7 +82,7 @@ export default class SemanticVaultSearchPlugin extends Plugin {
 
   onunload(): void {
     if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
+      window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
       void this.saveData(this.settings);
     }
@@ -92,8 +93,8 @@ export default class SemanticVaultSearchPlugin extends Plugin {
 
   /** Debounced save (SPEC §14.3: avoid frequent writes to the Drive-synced data.json). */
   saveSettings(): void {
-    if (this.saveTimer) clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => {
+    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => {
       this.saveTimer = null;
       void this.saveData(this.settings);
     }, SETTINGS_SAVE_DEBOUNCE_MS);
@@ -101,7 +102,7 @@ export default class SemanticVaultSearchPlugin extends Plugin {
 
   async flushSettings(): Promise<void> {
     if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
+      window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
       await this.saveData(this.settings);
     }
