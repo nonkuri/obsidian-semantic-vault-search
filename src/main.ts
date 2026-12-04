@@ -1,6 +1,6 @@
 // Plugin entry: lifecycle and wiring only. Heavy work starts after onLayoutReady (SPEC §14.2).
 
-import { MarkdownView, Notice, Plugin, requireApiVersion, TFile, TFolder, type PaneType, type WorkspaceLeaf } from "obsidian";
+import { MarkdownView, Notice, Plugin, TFile, TFolder, type PaneType, type WorkspaceLeaf } from "obsidian";
 import { setLanguage, t } from "./i18n";
 import { obsidianUiLanguage } from "./i18n/uiLanguage";
 import { Indexer } from "./indexing/Indexer";
@@ -173,9 +173,8 @@ export default class SemanticVaultSearchPlugin extends Plugin {
       await right.setViewState({ type: VIEW_TYPE_SEARCH, active: true });
       leaf = right;
     }
-    // From 1.7.2, revealLeaf() returns a promise that resolves once a deferred view is loaded.
-    if (requireApiVersion("1.7.2")) await workspace.revealLeaf(leaf);
-    else void workspace.revealLeaf(leaf);
+    // Resolves once a deferred view has been loaded.
+    await workspace.revealLeaf(leaf);
     const view = leaf.view instanceof SearchView ? leaf.view : null;
     view?.focusInput();
     return view;

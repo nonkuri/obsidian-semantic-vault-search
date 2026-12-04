@@ -85,7 +85,7 @@ export class IndexStatusModal extends Modal {
       actions.addButton((b) =>
         b
           .setButtonText(t("statusModal.rebuild"))
-          .setWarning()
+          .setDestructive()
           .onClick(() => {
             this.close();
             void ix.rebuild();

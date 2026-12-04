@@ -87,7 +87,7 @@ GitHub のリポジトリで **Settings → Actions → General → Workflow per
 - [x] `description`：250 文字以内（194 文字）、動詞で始まり、ピリオドで終わり、絵文字・特殊文字なし（以前の版にあった en dash「–」は削除した）
 - [x] `isDesktopOnly: true`（Node.js の `fs`・`path`・`os`・`crypto` と Electron を使うため必須）
 - [x] `fundingUrl` なし（寄付を受け付けないため）
-- [x] `minAppVersion: 1.5.0`（`npm run lint` の `no-unsupported-api` で、これより新しい API の使用は検出されない）
+- [x] `minAppVersion: 1.13.0`（0.1.1 から。設定画面の `getSettingDefinitions()` と `setDestructive()` のため。0.1.0 は 1.5.0）。`npm run lint` の `no-unsupported-api` で、これより新しい API の使用は検出されない。1.13.1 以降の機能（設定グループの検索、スライダーの `displayFormat`）や 1.14.0 以降の `id` は使わない
 - [ ] 申請前に、`id` が既存のプラグインと重複していないことを [community.obsidian.md/plugins](https://community.obsidian.md/plugins) で確認する
 
 ### 開発者ポリシー
@@ -125,14 +125,16 @@ GitHub のリポジトリで **Settings → Actions → General → Workflow per
 
 自動審査は Obsidian 公式の [`eslint-plugin-obsidianmd`](https://www.npmjs.com/package/eslint-plugin-obsidianmd) に基づくと考えられる。このリポジトリの `npm run lint` は同じ `recommended` 設定でプロジェクトルート全体（`manifest.json`・`package.json`・`LICENSE`・`tests/` を含む）を検査する。**エラーは 0 件にしてから提出すること。**
 
-2026-12-05 時点（`eslint-plugin-obsidianmd` 0.6.0）で、エラー 21 件と警告の大半を修正済み。残っている警告は次の 3 件で、どれも Obsidian 1.13.0 で入った API を使えば消えるが、`minAppVersion` が 1.5.0 のため意図的に残している。
+2026-12-05 時点（`eslint-plugin-obsidianmd` 0.6.0）で、エラー・警告とも 0 件。
 
-| ルール | 場所 | 残している理由 |
-|--------|------|----------------|
-| `@typescript-eslint/no-deprecated`（`setWarning`） | `src/ui/dialogs.ts`、`src/ui/IndexStatusModal.ts` | 後継の `setDestructive()` は 1.13.0 以降。`setWarning()` は非推奨だが動作する |
-| `obsidianmd/settings-tab/prefer-setting-definitions` | `src/settings/SettingTab.ts` | `getSettingDefinitions()`（設定検索への対応）は 1.13.0 以降 |
+0.1.0 では `minAppVersion` が 1.5.0 だったため、1.13.0 の API が必要な警告（`setWarning` の非推奨、`getSettingDefinitions()` 未実装）を残していた。0.1.1 で `minAppVersion` を 1.13.0 に上げて対応した。
 
-`minAppVersion` を 1.13.0 以上に上げるときに、あわせて対応する。
+- 設定画面は `getSettingDefinitions()` で定義し、`display()` は実装しない。値の読み書きは `getControlValue` / `setControlValue` で `data.json` と端末ごとの設定（`LocalSettings`）に振り分ける
+- 標準のコントロールにない行（フォルダツリー、モデルファイルの状態、接続テスト、API キーの伏せ字入力、チャンクサイズ、保存先）は `render` で描く
+- 重い処理（プロバイダの再初期化、対象の追加の確認など）は、これまでどおり設定を閉じたとき（`hide()`）にまとめて行う。比較の基準は「最後に適用した設定」で、起動時に作る。Obsidian は起動時（設定検索の索引作り）にも `getSettingDefinitions()` を呼び、タブを開くときには呼ばないことがあるため、そこでは基準を作らない
+- 確認ダイアログの危険な操作のボタンは `setWarning()` から `setDestructive()` に置き換えた
+- `getLanguage()`（1.8.7 以降）で Obsidian の UI 言語を取得する
+- `revealLeaf()` は 1.7.2 以降 Promise を返すので、そのまま `await` する
 
 注意：審査ボットの実際の設定はこの `recommended` と異なる可能性がある。TypeScript 7 では `typescript-eslint` が動かないため、TypeScript は 5 系のままにする。
 
@@ -142,10 +144,10 @@ GitHub のリポジトリで **Settings → Actions → General → Workflow per
 
 | 区分 | 指摘 | 対応 |
 |------|------|------|
-| **Error** | `obsidianmd/no-unsupported-api`：`src/main.ts` の `await workspace.revealLeaf(leaf)`（Promise を返すのは 1.7.2 以降） | `requireApiVersion("1.7.2")` で分岐。手元の lint では検出されなかった |
+| **Error** | `obsidianmd/no-unsupported-api`：`src/main.ts` の `await workspace.revealLeaf(leaf)`（Promise を返すのは 1.7.2 以降） | 手元の lint では検出されなかった。0.1.1 で `minAppVersion` を 1.13.0 に上げたので、そのまま `await` する |
 | Warning | CSS `css-masks` が Obsidian 1.4.5 で一部非対応（`styles.css` の `mask-image: none`） | 削除。Obsidian のチェック記号のマスクは `:checked::after` にしか付かず、「一部選択」は `checked = false` なので不要だった |
 | Warning | 依存の脆弱性（`sharp`、`tar`） | `package.json` の `overrides` で修正版に上げた。どちらも Transformers.js の Node 用機能が使うもので、`main.js` には含まれない |
-| Warning / Recommendation | `getSettingDefinitions()` 未実装、`display` と `setWarning` が非推奨 | 1.13.0 以降の API が必要なため保留（4.2 参照） |
+| Warning / Recommendation | `getSettingDefinitions()` 未実装、`display` と `setWarning` が非推奨 | 0.1.1 で `minAppVersion` を 1.13.0 に上げて対応（4.2 参照） |
 | Warning | Direct Filesystem Access（Node.js `fs`） | 設計上必要（インデックスを Vault 外に置くため）。README の「Files outside the vault」で開示済み |
 | Recommendation | Vault Enumeration、Local Storage | 前者はインデックス対象の列挙に必要。後者は端末ごとの設定（保存先・API キーなど）を同期させないため。README で説明済み |
 

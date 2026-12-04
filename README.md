@@ -25,7 +25,7 @@ Desktop only (Windows, macOS, Linux). See [Limitations](#limitations) before you
 
 ## Requirements
 
-- Obsidian **1.5.0 or later**, desktop app.
+- Obsidian **1.13.0 or later**, desktop app. Version 0.1.0 of this plugin still works with Obsidian 1.5.0 or later; Obsidian offers it automatically to older versions.
 - For the built-in provider: an internet connection the first time, to download the model and the runtime (from 55 MB, see below). After that, everything works offline.
 - For the Ollama provider: [Ollama](https://ollama.com) installed and running.
 - For the OpenAI-compatible provider: an API endpoint and, usually, an API key.

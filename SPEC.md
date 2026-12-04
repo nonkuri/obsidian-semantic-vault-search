@@ -53,7 +53,7 @@ Google Drive 上に置かれた Obsidian Vault に対して、ノート内容の
 
 | 項目 | 指定 |
 |------|------|
-| Obsidian | デスクトップ版（Windows / macOS / Linux）, `minAppVersion` は `1.5.0` 以上 |
+| Obsidian | デスクトップ版（Windows / macOS / Linux）, `minAppVersion` は `1.13.0` 以上（設定画面の宣言的 API `getSettingDefinitions()` を使うため。0.1.0 は `1.5.0`） |
 | 言語 | TypeScript（strict） |
 | ビルド | esbuild（公式 `obsidian-sample-plugin` テンプレート準拠） |
 | UI | Obsidian API の DOM ヘルパー（`createEl`, `setIcon` 等）。React/Svelte 等の UI フレームワークは使わない |
@@ -67,8 +67,8 @@ Google Drive 上に置かれた Obsidian Vault に対して、ノート内容の
 {
   "id": "semantic-vault-search",
   "name": "Semantic Vault Search",
-  "version": "0.1.0",
-  "minAppVersion": "1.5.0",
+  "version": "0.1.1",
+  "minAppVersion": "1.13.0",
   "description": "Search notes by meaning with a local embedding model. Choose the folders to index and search from a checkbox tree. The index is stored on each device outside the vault, so sync never touches it.",
   "author": "nonkuri",
   "authorUrl": "https://github.com/nonkuri",

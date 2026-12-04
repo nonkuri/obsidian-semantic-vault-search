@@ -142,7 +142,6 @@ const en = {
   "dialog.create.confirm": "Create",
 
   // settings
-  "settings.byline": "by nonkuri",
   "settings.section.provider": "Embedding",
   "settings.provider": "Embedding provider",
   "settings.provider.desc": "Where embeddings are computed.",
@@ -186,6 +185,7 @@ const en = {
   "settings.section.search": "Search",
   "settings.topK": "Number of results",
   "settings.minScore": "Minimum score",
+  "settings.integerError": "Enter a whole number from {min} to {max}.",
   "settings.maxChunksPerNote": "Passages per note",
   "settings.searchAsYouType": "Search as you type",
   "settings.searchDebounce": "Search delay (ms)",

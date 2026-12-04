@@ -135,7 +135,6 @@ const ja: Messages = {
   "dialog.create.body": "{count} 件のノートをインデックス化します（推定 {minutes} 分）。処理中も作業を続けられます。",
   "dialog.create.confirm": "作成",
 
-  "settings.byline": "作者: nonkuri",
   "settings.section.provider": "埋め込み",
   "settings.provider": "埋め込みプロバイダ",
   "settings.provider.desc": "埋め込みベクトルを計算する場所。",
@@ -179,6 +178,7 @@ const ja: Messages = {
   "settings.section.search": "検索",
   "settings.topK": "結果の件数",
   "settings.minScore": "最小スコア",
+  "settings.integerError": "{min} から {max} までの整数を入力してください。",
   "settings.maxChunksPerNote": "ノートごとの表示箇所数",
   "settings.searchAsYouType": "入力中に検索",
   "settings.searchDebounce": "検索までの待ち時間（ms）",

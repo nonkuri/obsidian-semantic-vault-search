@@ -1,6 +1,7 @@
-// Settings screen (SPEC §9.6).
+// Settings screen (SPEC §9.6), built with Obsidian's declarative settings API (1.13.0+) so the
+// settings appear in Obsidian's settings search.
 
-import { Notice, PluginSettingTab, Setting } from "obsidian";
+import { Notice, PluginSettingTab, type Setting, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
 import * as path from "path";
 import { setLanguage, t, type MessageKey } from "../i18n";
 import { obsidianUiLanguage } from "../i18n/uiLanguage";
@@ -22,16 +23,39 @@ interface Snapshot {
   maxFileSizeKB: number;
 }
 
+/** How a control key reads and writes its value. */
+interface Binding {
+  get(): unknown;
+  set(value: unknown): void;
+}
+
+type ChunkSizeKey = "maxChars" | "overlapChars" | "minChars";
+
+const CUSTOM_MODEL = "__custom";
+const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
+const DEFAULT_OPENAI_URL = "https://api.openai.com/v1";
+
 export class SettingTab extends PluginSettingTab {
-  private tree: FolderTreeSelector | null = null;
-  private snapshot: Snapshot | null = null;
+  /** The settings as last applied to the indexer; changes are applied when the tab closes. */
+  private applied: Snapshot;
+  private readonly bindings: Map<string, Binding>;
+  /** The chunk size inputs currently rendered (their limits depend on each other). */
+  private readonly chunkInputs = new Map<ChunkSizeKey, HTMLInputElement>();
+  private rebuildNote: Setting | null = null;
 
   constructor(private readonly plugin: SemanticVaultSearchPlugin) {
     super(plugin.app, plugin);
+    this.icon = "search";
+    this.bindings = this.createBindings();
+    this.applied = this.snap();
+  }
+
+  private get s(): PluginSettings {
+    return this.plugin.settings;
   }
 
   private snap(): Snapshot {
-    const s = this.plugin.settings;
+    const s = this.s;
     const l = this.plugin.local.get();
     return {
       provider: JSON.stringify([s.provider, s.transformersModelId, s.ollamaModelId, s.openaiModelId, l.ollamaBaseUrl, l.openaiBaseUrl, l.openaiApiKey ?? ""]),
@@ -41,44 +65,416 @@ export class SettingTab extends PluginSettingTab {
     };
   }
 
-  display(): void {
-    if (!this.snapshot) this.snapshot = this.snap();
-    const { containerEl } = this;
-    const s = this.plugin.settings;
-    const ix = this.plugin.indexer;
-    this.tree?.destroy();
-    containerEl.empty();
-    containerEl.addClass("svs-settings");
+  // ---- control values ---------------------------------------------------------------
 
-    containerEl.createDiv({ cls: "svs-muted", text: t("settings.byline") });
+  getControlValue(key: string): unknown {
+    return this.bindings.get(key)?.get();
+  }
 
-    // ---- provider ----
-    new Setting(containerEl).setName(t("settings.section.provider")).setHeading();
-    new Setting(containerEl)
-      .setName(t("settings.provider"))
-      .setDesc(t("settings.provider.desc"))
-      .addDropdown((d) =>
-        d
-          .addOption("transformers", t("settings.provider.transformers"))
-          .addOption("ollama", t("settings.provider.ollama"))
-          .addOption("openai-compatible", t("settings.provider.openai"))
-          .setValue(s.provider)
-          .onChange((v) => {
-            s.provider = v as ProviderId;
+  setControlValue(key: string, value: unknown): void {
+    this.bindings.get(key)?.set(value);
+  }
+
+  private createBindings(): Map<string, Binding> {
+    const save = () => this.plugin.saveSettings();
+    const local = this.plugin.local;
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    const assign = (key: keyof PluginSettings, v: unknown) => ((this.s as unknown as Record<string, unknown>)[key] = v);
+    const plain = (key: keyof PluginSettings, after?: () => void): Binding => ({
+      get: () => this.s[key],
+      set: (v) => {
+        assign(key, v);
+        save();
+        after?.();
+      },
+    });
+    const int = (key: keyof PluginSettings, after?: () => void): Binding => ({
+      get: () => this.s[key],
+      set: (v) => {
+        assign(key, Math.round(Number(v)));
+        save();
+        after?.();
+      },
+    });
+    const trimmed = (key: "ollamaModelId" | "openaiModelId", fallback: string): Binding => ({
+      get: () => this.s[key],
+      set: (v) => {
+        this.s[key] = str(v).trim() || fallback;
+        save();
+      },
+    });
+    const chunkerFlag = (key: "includeFrontmatter" | "includeTitle"): Binding => ({
+      get: () => this.s.chunker[key],
+      set: (v) => {
+        this.s.chunker[key] = v === true;
+        save();
+        this.updateRebuildNote();
+      },
+    });
+    const updateQueue = () => this.plugin.indexer.updateQueueOptions();
+    return new Map<string, Binding>([
+      [
+        "provider",
+        {
+          get: () => this.s.provider,
+          set: (v) => {
+            this.s.provider = str(v) as ProviderId;
+            save();
+            this.update(); // provider-specific rows are only rendered for the selected provider
+          },
+        },
+      ],
+      [
+        "transformersModelChoice",
+        {
+          get: () => (PRESET_MODEL_IDS.includes(this.s.transformersModelId) ? this.s.transformersModelId : CUSTOM_MODEL),
+          set: (v) => {
+            const choice = str(v);
+            if (choice !== CUSTOM_MODEL) this.s.transformersModelId = choice;
+            else if (PRESET_MODEL_IDS.includes(this.s.transformersModelId)) this.s.transformersModelId = "";
+            save();
+            this.update(); // the model status row depends on the model
+          },
+        },
+      ],
+      [
+        "transformersModelId",
+        {
+          get: () => this.s.transformersModelId,
+          set: (v) => {
+            this.s.transformersModelId = str(v).trim();
+            save();
+          },
+        },
+      ],
+      ["ollamaBaseUrl", { get: () => local.get().ollamaBaseUrl, set: (v) => local.update({ ollamaBaseUrl: str(v).trim() || DEFAULT_OLLAMA_URL }) }],
+      ["ollamaModelId", trimmed("ollamaModelId", "bge-m3")],
+      ["openaiBaseUrl", { get: () => local.get().openaiBaseUrl, set: (v) => local.update({ openaiBaseUrl: str(v).trim() || DEFAULT_OPENAI_URL }) }],
+      ["openaiModelId", trimmed("openaiModelId", "text-embedding-3-small")],
+      [
+        "excludePatterns",
+        {
+          get: () => this.s.excludePatterns.join("\n"),
+          set: (v) => {
+            this.s.excludePatterns = str(v)
+              .split("\n")
+              .map((x) => x.trim())
+              .filter(Boolean);
+            save();
+          },
+        },
+      ],
+      ["excludeDriveConflictCopies", plain("excludeDriveConflictCopies")],
+      ["maxFileSizeKB", int("maxFileSizeKB")],
+      ["includeFrontmatter", chunkerFlag("includeFrontmatter")],
+      ["includeTitle", chunkerFlag("includeTitle")],
+      ["topK", int("topK")],
+      ["maxChunksPerNote", int("maxChunksPerNote")],
+      ["minScore", plain("minScore")],
+      ["searchAsYouType", plain("searchAsYouType")],
+      ["searchDebounceMs", int("searchDebounceMs")],
+      ["showScores", plain("showScores", () => this.plugin.refreshViews())],
+      [
+        "language",
+        {
+          get: () => this.s.language,
+          set: (v) => {
+            this.s.language = str(v) as PluginSettings["language"];
+            setLanguage(this.s.language, obsidianUiLanguage());
+            save();
+            this.plugin.refreshViews();
+            this.update(); // re-create the definitions in the new language
+          },
+        },
+      ],
+      ["readConcurrency", int("readConcurrency", updateQueue)],
+      ["debounceMs", int("debounceMs", updateQueue)],
+    ]);
+  }
+
+  // ---- definitions --------------------------------------------------------------------
+
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    const provider = () => this.s.provider;
+    return [
+      {
+        type: "group",
+        heading: t("settings.section.provider"),
+        items: [
+          {
+            name: t("settings.provider"),
+            desc: t("settings.provider.desc"),
+            control: {
+              type: "dropdown",
+              key: "provider",
+              options: {
+                transformers: t("settings.provider.transformers"),
+                ollama: t("settings.provider.ollama"),
+                "openai-compatible": t("settings.provider.openai"),
+              },
+            },
+          },
+          ...this.transformersDefinitions(() => provider() === "transformers"),
+          ...this.ollamaDefinitions(() => provider() === "ollama"),
+          ...this.openaiDefinitions(() => provider() === "openai-compatible"),
+        ],
+      },
+      {
+        type: "group",
+        heading: t("settings.section.scope"),
+        items: [
+          {
+            name: t("settings.section.scope"),
+            desc: t("settings.scope.desc"),
+            render: (setting) => this.renderScopeTree(setting),
+          },
+        ],
+      },
+      {
+        type: "group",
+        heading: t("settings.section.files"),
+        items: [
+          {
+            name: t("settings.excludePatterns"),
+            desc: t("settings.excludePatterns.desc"),
+            control: { type: "textarea", key: "excludePatterns", rows: 4 },
+          },
+          {
+            name: t("settings.excludeConflicts"),
+            desc: t("settings.excludeConflicts.desc"),
+            control: { type: "toggle", key: "excludeDriveConflictCopies" },
+          },
+          this.integerDefinition("maxFileSizeKB", t("settings.maxFileSize"), 1, 100000),
+        ],
+      },
+      {
+        type: "group",
+        heading: t("settings.section.chunking"),
+        items: [
+          {
+            name: t("settings.chunking.rebuild"),
+            searchable: false,
+            render: (setting) => {
+              setting.setName("");
+              this.rebuildNote = setting;
+              this.updateRebuildNote();
+              return () => {
+                if (this.rebuildNote === setting) this.rebuildNote = null;
+              };
+            },
+          },
+          ...(["maxChars", "overlapChars", "minChars"] as const).map((key) => this.chunkSizeDefinition(key)),
+          { name: t("settings.includeFrontmatter"), control: { type: "toggle", key: "includeFrontmatter" } },
+          { name: t("settings.includeTitle"), control: { type: "toggle", key: "includeTitle" } },
+        ],
+      },
+      {
+        type: "group",
+        heading: t("settings.section.search"),
+        items: [
+          this.integerDefinition("topK", t("settings.topK"), 1, 200),
+          this.integerDefinition("maxChunksPerNote", t("settings.maxChunksPerNote"), 1, 20),
+          {
+            name: t("settings.minScore"),
+            control: {
+              type: "number",
+              key: "minScore",
+              min: -1,
+              max: 1,
+              step: "any",
+            },
+          },
+          { name: t("settings.searchAsYouType"), control: { type: "toggle", key: "searchAsYouType" } },
+          this.integerDefinition("searchDebounceMs", t("settings.searchDebounce"), 0, 5000),
+          { name: t("settings.showScores"), control: { type: "toggle", key: "showScores" } },
+          {
+            name: t("settings.language"),
+            control: {
+              type: "dropdown",
+              key: "language",
+              options: { auto: t("settings.language.auto"), ja: "日本語", en: "English" },
+            },
+          },
+        ],
+      },
+      {
+        type: "group",
+        heading: t("settings.section.advanced"),
+        items: [
+          this.integerDefinition("readConcurrency", t("settings.readConcurrency"), 1, 16, t("settings.readConcurrency.desc")),
+          this.integerDefinition("debounceMs", t("settings.debounce"), 0, 600000, t("settings.debounce.desc")),
+        ],
+      },
+      {
+        type: "group",
+        heading: t("settings.section.storage"),
+        items: [
+          {
+            name: t("settings.indexRoot"),
+            desc: t("settings.indexRoot.desc", { path: this.plugin.indexer.indexRoot }),
+            render: (setting) => this.renderIndexRoot(setting),
+          },
+        ],
+      },
+    ];
+  }
+
+  private integerDefinition(key: string, name: string, min: number, max: number, desc?: string): SettingDefinition {
+    return {
+      name,
+      desc,
+      control: {
+        type: "number",
+        key,
+        min,
+        max,
+        step: 1,
+        // Obsidian checks min and max itself.
+        validate: (v) => (Number.isInteger(v) ? undefined : t("settings.integerError", { min, max })),
+      },
+    };
+  }
+
+  private transformersDefinitions(visible: () => boolean): SettingDefinition[] {
+    const options: Record<string, string> = {};
+    for (const id of PRESET_MODEL_IDS) options[id] = id;
+    options[CUSTOM_MODEL] = t("settings.transformersModel.custom");
+    return [
+      {
+        name: t("settings.transformersModel"),
+        desc: t("settings.transformersModel.desc"),
+        visible,
+        control: { type: "dropdown", key: "transformersModelChoice", options },
+      },
+      {
+        name: "Hugging Face model id",
+        visible: () => visible() && !PRESET_MODEL_IDS.includes(this.s.transformersModelId),
+        control: { type: "text", key: "transformersModelId", placeholder: "owner/model" },
+      },
+      {
+        name: t("settings.modelStatus"),
+        visible,
+        render: (setting) => this.renderModelStatus(setting),
+      },
+    ];
+  }
+
+  private ollamaDefinitions(visible: () => boolean): SettingDefinition[] {
+    const s = this.s;
+    const local = this.plugin.local;
+    return [
+      { name: t("settings.ollamaUrl"), desc: t("settings.ollamaUrl.desc"), visible, control: { type: "text", key: "ollamaBaseUrl" } },
+      { name: t("settings.ollamaModel"), desc: t("settings.ollamaModel.desc"), visible, control: { type: "text", key: "ollamaModelId" } },
+      {
+        name: t("settings.testConnection"),
+        visible,
+        render: (setting) => this.renderTestButton(setting, () => new OllamaProvider(s.ollamaModelId, local.get().ollamaBaseUrl)),
+      },
+    ];
+  }
+
+  private openaiDefinitions(visible: () => boolean): SettingDefinition[] {
+    const s = this.s;
+    const local = this.plugin.local;
+    return [
+      {
+        name: t("settings.openaiWarning"),
+        searchable: false,
+        visible,
+        render: (setting) => {
+          setting.setName("").setDesc(`⚠ ${t("settings.openaiWarning")}`);
+          setting.descEl.addClass("svs-warning");
+        },
+      },
+      { name: t("settings.openaiUrl"), desc: t("settings.openaiUrl.desc"), visible, control: { type: "text", key: "openaiBaseUrl" } },
+      {
+        name: t("settings.openaiKey"),
+        desc: t("settings.openaiKey.desc"),
+        visible,
+        // A text control cannot mask its input, so this row is rendered here.
+        render: (setting) => {
+          setting.addText((tx) => {
+            tx.inputEl.type = "password";
+            tx.setValue(local.get().openaiApiKey ?? "").onChange((v) => local.update({ openaiApiKey: v.trim() || undefined }));
+          });
+        },
+      },
+      { name: t("settings.openaiModel"), visible, control: { type: "text", key: "openaiModelId" } },
+      {
+        name: t("settings.testConnection"),
+        visible,
+        render: (setting) =>
+          this.renderTestButton(setting, () => new OpenAICompatibleProvider(s.openaiModelId, local.get().openaiBaseUrl, local.get().openaiApiKey)),
+      },
+    ];
+  }
+
+  /**
+   * The chunk sizes keep every keystroke (closing the settings may not fire "change") and are
+   * clamped to their mutual limits once editing ends, and again when the settings close (SPEC §8.2).
+   */
+  private chunkSizeDefinition(key: ChunkSizeKey): SettingDefinition {
+    return {
+      name: t(`settings.${key}`),
+      render: (setting) => {
+        setting.addText((tx) => {
+          const input = tx.inputEl;
+          this.chunkInputs.set(key, input);
+          input.type = "number";
+          input.min = key === "maxChars" ? "100" : "0";
+          input.addEventListener("input", () => {
+            if (!Number.isFinite(input.valueAsNumber)) return;
+            this.s.chunker[key] = input.valueAsNumber;
+            this.updateRebuildNote();
             this.plugin.saveSettings();
-            this.display();
-          }),
-      );
+          });
+          input.addEventListener("change", () => {
+            this.syncChunkLimits();
+            this.updateRebuildNote();
+            this.plugin.saveSettings();
+          });
+        });
+        this.syncChunkLimits();
+        return () => {
+          this.chunkInputs.delete(key);
+        };
+      },
+    };
+  }
 
-    if (s.provider === "transformers") this.transformersSettings(containerEl);
-    else if (s.provider === "ollama") this.ollamaSettings(containerEl);
-    else this.openaiSettings(containerEl);
+  private syncChunkLimits(): void {
+    const c = this.s.chunker;
+    clampChunkSizes(c);
+    const limits = chunkLimits(c.maxChars);
+    for (const [key, input] of this.chunkInputs) {
+      input.max = String(limits[key]);
+      input.value = String(c[key]);
+    }
+  }
 
-    // ---- index scope ----
-    new Setting(containerEl).setName(t("settings.section.scope")).setHeading();
-    containerEl.createEl("p", { cls: "setting-item-description", text: t("settings.scope.desc") });
-    const treeEl = containerEl.createDiv({ cls: "svs-settings-tree" });
-    this.tree = new FolderTreeSelector({
+  private updateRebuildNote(): void {
+    const note = this.rebuildNote;
+    if (!note) return;
+    const s = this.s;
+    const m = this.plugin.indexer.manifest;
+    const differs =
+      !!m &&
+      (m.chunkerVersion !== CHUNKER_VERSION ||
+        m.chunkerParams.maxChars !== s.chunker.maxChars ||
+        m.chunkerParams.overlapChars !== s.chunker.overlapChars ||
+        (m.chunkerParams.minChars ?? s.chunker.minChars) !== s.chunker.minChars ||
+        m.chunkerParams.includeFrontmatter !== s.chunker.includeFrontmatter ||
+        m.chunkerParams.includeTitle !== s.chunker.includeTitle);
+    note.setDesc(differs ? `⚠ ${t("settings.rebuildNeeded")} — ${t("settings.chunking.rebuild")}` : t("settings.chunking.rebuild"));
+    note.descEl.toggleClass("svs-warning", differs);
+  }
+
+  // ---- custom rows ----------------------------------------------------------------------
+
+  private renderScopeTree(setting: Setting): () => void {
+    setting.settingEl.addClass("svs-scope-setting");
+    const treeEl = setting.settingEl.createDiv({ cls: "svs-settings-tree" });
+    const tree = new FolderTreeSelector({
       container: treeEl,
       app: this.app,
       getRules: () => this.plugin.settings.indexScope,
@@ -94,157 +490,61 @@ export class SettingTab extends PluginSettingTab {
       expandedStore: this.plugin.expandedStore,
       getExcludePatterns: () => this.plugin.settings.excludePatterns,
     });
-    this.tree.render();
+    tree.render();
+    return () => tree.destroy();
+  }
 
-    // ---- files ----
-    new Setting(containerEl).setName(t("settings.section.files")).setHeading();
-    new Setting(containerEl)
-      .setName(t("settings.excludePatterns"))
-      .setDesc(t("settings.excludePatterns.desc"))
-      .addTextArea((ta) => {
-        ta.setValue(s.excludePatterns.join("\n")).onChange((v) => {
-          s.excludePatterns = v
-            .split("\n")
-            .map((x) => x.trim())
-            .filter(Boolean);
-          this.plugin.saveSettings();
-        });
-        ta.inputEl.rows = 4;
-      });
-    new Setting(containerEl)
-      .setName(t("settings.excludeConflicts"))
-      .setDesc(t("settings.excludeConflicts.desc"))
-      .addToggle((tg) =>
-        tg.setValue(s.excludeDriveConflictCopies).onChange((v) => {
-          s.excludeDriveConflictCopies = v;
-          this.plugin.saveSettings();
-        }),
-      );
-    this.numberSetting(containerEl, t("settings.maxFileSize"), s.maxFileSizeKB, 1, 100000, (v) => (s.maxFileSizeKB = v));
-
-    // ---- chunking ----
-    new Setting(containerEl).setName(t("settings.section.chunking")).setHeading();
-    const rebuildNote = containerEl.createEl("p", { cls: "setting-item-description", text: t("settings.chunking.rebuild") });
-    const updateRebuildNote = () => {
-      const m = ix.manifest;
-      const differs =
-        !!m &&
-        (m.chunkerVersion !== CHUNKER_VERSION ||
-          m.chunkerParams.maxChars !== s.chunker.maxChars ||
-          m.chunkerParams.overlapChars !== s.chunker.overlapChars ||
-          (m.chunkerParams.minChars ?? s.chunker.minChars) !== s.chunker.minChars ||
-          m.chunkerParams.includeFrontmatter !== s.chunker.includeFrontmatter ||
-          m.chunkerParams.includeTitle !== s.chunker.includeTitle);
-      rebuildNote.setText(differs ? `⚠ ${t("settings.rebuildNeeded")} — ${t("settings.chunking.rebuild")}` : t("settings.chunking.rebuild"));
-      rebuildNote.toggleClass("svs-warning", differs);
-    };
-    updateRebuildNote();
-    const inputs = new Map<"maxChars" | "overlapChars" | "minChars", HTMLInputElement>();
-    const syncLimits = () => {
-      clampChunkSizes(s.chunker);
-      const limits = chunkLimits(s.chunker.maxChars);
-      for (const [key, input] of inputs) {
-        input.max = String(limits[key]);
-        input.value = String(s.chunker[key]);
-      }
-    };
-    for (const key of ["maxChars", "overlapChars", "minChars"] as const) {
-      new Setting(containerEl).setName(t(`settings.${key}`)).addText((tx) => {
-        const input = tx.inputEl;
-        inputs.set(key, input);
-        input.type = "number";
-        input.min = key === "maxChars" ? "100" : "0";
-        // Keep every keystroke (closing the settings may not fire "change"); the value is
-        // clamped once editing ends, and again when the settings close.
-        input.addEventListener("input", () => {
-          if (!Number.isFinite(input.valueAsNumber)) return;
-          s.chunker[key] = input.valueAsNumber;
-          updateRebuildNote();
-          this.plugin.saveSettings();
-        });
-        input.addEventListener("change", () => {
-          syncLimits();
-          updateRebuildNote();
-          this.plugin.saveSettings();
-        });
-      });
+  private renderModelStatus(setting: Setting): void {
+    const ix = this.plugin.indexer;
+    const modelId = this.s.transformersModelId;
+    if (this.s.provider !== "transformers") return; // hidden; avoid checking the model files
+    if (!modelId) {
+      setting.setDesc("—");
+      return;
     }
-    syncLimits();
-    new Setting(containerEl).setName(t("settings.includeFrontmatter")).addToggle((tg) =>
-      tg.setValue(s.chunker.includeFrontmatter).onChange((v) => {
-        s.chunker.includeFrontmatter = v;
-        this.plugin.saveSettings();
-        updateRebuildNote();
-      }),
-    );
-    new Setting(containerEl).setName(t("settings.includeTitle")).addToggle((tg) =>
-      tg.setValue(s.chunker.includeTitle).onChange((v) => {
-        s.chunker.includeTitle = v;
-        this.plugin.saveSettings();
-        updateRebuildNote();
-      }),
-    );
+    setting.setDesc("…");
+    const provider = new TransformersProvider(modelId, ix.modelStore);
+    void provider
+      .downloadPlan()
+      .then(async (plan) => {
+        if (plan.files.length === 0) {
+          const spec = await ix.modelStore.specFor(modelId);
+          setting.setDesc(t("settings.modelStatus.ok", { size: formatBytes(await ix.modelStore.diskSize(spec)) }));
+        } else {
+          setting.setDesc(`${t("settings.modelStatus.missing")} (${formatBytes(plan.totalBytes)})`);
+          setting.addButton((b) =>
+            b.setButtonText(t("view.action.download")).onClick(async () => {
+              await this.applyProviderChange();
+              await ix.downloadModel();
+              this.update();
+            }),
+          );
+        }
+      })
+      .catch((e: unknown) => setting.setDesc(e instanceof Error ? e.message : String(e)));
+  }
 
-    // ---- search ----
-    new Setting(containerEl).setName(t("settings.section.search")).setHeading();
-    this.numberSetting(containerEl, t("settings.topK"), s.topK, 1, 200, (v) => (s.topK = v));
-    this.numberSetting(containerEl, t("settings.maxChunksPerNote"), s.maxChunksPerNote, 1, 20, (v) => (s.maxChunksPerNote = v));
-    new Setting(containerEl).setName(t("settings.minScore")).addText((tx) =>
-      tx.setValue(String(s.minScore)).onChange((v) => {
-        const n = Number(v);
-        if (Number.isFinite(n) && n >= -1 && n <= 1) {
-          s.minScore = n;
-          this.plugin.saveSettings();
+  private renderTestButton(setting: Setting, make: () => { init(): Promise<void>; dimensions: number }): void {
+    setting.addButton((b) =>
+      b.setButtonText(t("settings.testConnection")).onClick(async () => {
+        b.setDisabled(true);
+        try {
+          const p = make();
+          await p.init();
+          setting.setDesc(t("settings.testOk", { dims: p.dimensions }));
+        } catch (e) {
+          setting.setDesc(t("settings.testFailed", { error: e instanceof Error ? e.message : String(e) }));
+        } finally {
+          b.setDisabled(false);
         }
       }),
     );
-    new Setting(containerEl).setName(t("settings.searchAsYouType")).addToggle((tg) =>
-      tg.setValue(s.searchAsYouType).onChange((v) => {
-        s.searchAsYouType = v;
-        this.plugin.saveSettings();
-      }),
-    );
-    this.numberSetting(containerEl, t("settings.searchDebounce"), s.searchDebounceMs, 0, 5000, (v) => (s.searchDebounceMs = v));
-    new Setting(containerEl).setName(t("settings.showScores")).addToggle((tg) =>
-      tg.setValue(s.showScores).onChange((v) => {
-        s.showScores = v;
-        this.plugin.saveSettings();
-        this.plugin.refreshViews();
-      }),
-    );
-    new Setting(containerEl).setName(t("settings.language")).addDropdown((d) =>
-      d
-        .addOption("auto", t("settings.language.auto"))
-        .addOption("ja", "日本語")
-        .addOption("en", "English")
-        .setValue(s.language)
-        .onChange((v) => {
-          s.language = v as PluginSettings["language"];
-          setLanguage(s.language, obsidianUiLanguage());
-          this.plugin.saveSettings();
-          this.plugin.refreshViews();
-          this.display();
-        }),
-    );
+  }
 
-    // ---- advanced ----
-    new Setting(containerEl).setName(t("settings.section.advanced")).setHeading();
-    this.numberSetting(containerEl, t("settings.readConcurrency"), s.readConcurrency, 1, 16, (v) => {
-      s.readConcurrency = v;
-      ix.updateQueueOptions();
-    }, t("settings.readConcurrency.desc"));
-    this.numberSetting(containerEl, t("settings.debounce"), s.debounceMs, 0, 600000, (v) => {
-      s.debounceMs = v;
-      ix.updateQueueOptions();
-    }, t("settings.debounce.desc"));
-
-    // ---- storage ----
-    new Setting(containerEl).setName(t("settings.section.storage")).setHeading();
-    const local = this.plugin.local.get();
-    let rootInput = local.indexRootOverride ?? "";
-    new Setting(containerEl)
-      .setName(t("settings.indexRoot"))
-      .setDesc(t("settings.indexRoot.desc", { path: ix.indexRoot }))
+  private renderIndexRoot(setting: Setting): void {
+    const ix = this.plugin.indexer;
+    let rootInput = this.plugin.local.get().indexRootOverride ?? "";
+    setting
       .addText((tx) =>
         tx
           .setPlaceholder(t("settings.indexRoot.placeholder"))
@@ -261,135 +561,6 @@ export class SettingTab extends PluginSettingTab {
       );
   }
 
-  private numberSetting(el: HTMLElement, name: string, value: number, min: number, max: number, set: (v: number) => void, desc?: string): void {
-    const st = new Setting(el).setName(name).addText((tx) => {
-      tx.inputEl.type = "number";
-      tx.inputEl.min = String(min);
-      tx.inputEl.max = String(max);
-      tx.setValue(String(value)).onChange((v) => {
-        const n = Math.round(Number(v));
-        if (Number.isFinite(n) && n >= min && n <= max) {
-          set(n);
-          this.plugin.saveSettings();
-        }
-      });
-    });
-    if (desc) st.setDesc(desc);
-  }
-
-  private transformersSettings(el: HTMLElement): void {
-    const s = this.plugin.settings;
-    const isPreset = PRESET_MODEL_IDS.includes(s.transformersModelId);
-    new Setting(el)
-      .setName(t("settings.transformersModel"))
-      .setDesc(t("settings.transformersModel.desc"))
-      .addDropdown((d) => {
-        for (const id of PRESET_MODEL_IDS) d.addOption(id, id);
-        d.addOption("__custom", t("settings.transformersModel.custom"));
-        d.setValue(isPreset ? s.transformersModelId : "__custom").onChange((v) => {
-          if (v !== "__custom") s.transformersModelId = v;
-          else if (PRESET_MODEL_IDS.includes(s.transformersModelId)) s.transformersModelId = "";
-          this.plugin.saveSettings();
-          this.display();
-        });
-      });
-    if (!isPreset) {
-      new Setting(el).setName("Hugging Face model id").addText((tx) =>
-        tx
-          .setPlaceholder("owner/model")
-          .setValue(s.transformersModelId)
-          .onChange((v) => {
-            s.transformersModelId = v.trim();
-            this.plugin.saveSettings();
-          }),
-      );
-    }
-    const status = new Setting(el).setName(t("settings.modelStatus")).setDesc("…");
-    const ix = this.plugin.indexer;
-    if (s.transformersModelId) {
-      const provider = new TransformersProvider(s.transformersModelId, ix.modelStore);
-      void provider
-        .downloadPlan()
-        .then(async (plan) => {
-          if (plan.files.length === 0) {
-            const spec = await ix.modelStore.specFor(s.transformersModelId);
-            status.setDesc(t("settings.modelStatus.ok", { size: formatBytes(await ix.modelStore.diskSize(spec)) }));
-          } else {
-            status.setDesc(`${t("settings.modelStatus.missing")} (${formatBytes(plan.totalBytes)})`);
-            status.addButton((b) =>
-              b.setButtonText(t("view.action.download")).onClick(async () => {
-                await this.applyProviderChange();
-                await ix.downloadModel();
-                this.display();
-              }),
-            );
-          }
-        })
-        .catch((e) => status.setDesc(String((e as Error).message)));
-    }
-  }
-
-  private ollamaSettings(el: HTMLElement): void {
-    const s = this.plugin.settings;
-    const local = this.plugin.local;
-    new Setting(el)
-      .setName(t("settings.ollamaUrl"))
-      .setDesc(t("settings.ollamaUrl.desc"))
-      .addText((tx) => tx.setValue(local.get().ollamaBaseUrl).onChange((v) => local.update({ ollamaBaseUrl: v.trim() || "http://127.0.0.1:11434" })));
-    new Setting(el)
-      .setName(t("settings.ollamaModel"))
-      .setDesc(t("settings.ollamaModel.desc"))
-      .addText((tx) =>
-        tx.setValue(s.ollamaModelId).onChange((v) => {
-          s.ollamaModelId = v.trim() || "bge-m3";
-          this.plugin.saveSettings();
-        }),
-      );
-    this.testButton(el, () => new OllamaProvider(s.ollamaModelId, local.get().ollamaBaseUrl));
-  }
-
-  private openaiSettings(el: HTMLElement): void {
-    const s = this.plugin.settings;
-    const local = this.plugin.local;
-    el.createDiv({ cls: "svs-warning svs-pad", text: `⚠ ${t("settings.openaiWarning")}` });
-    new Setting(el)
-      .setName(t("settings.openaiUrl"))
-      .setDesc(t("settings.openaiUrl.desc"))
-      .addText((tx) => tx.setValue(local.get().openaiBaseUrl).onChange((v) => local.update({ openaiBaseUrl: v.trim() || "https://api.openai.com/v1" })));
-    new Setting(el)
-      .setName(t("settings.openaiKey"))
-      .setDesc(t("settings.openaiKey.desc"))
-      .addText((tx) => {
-        tx.inputEl.type = "password";
-        tx.setValue(local.get().openaiApiKey ?? "").onChange((v) => local.update({ openaiApiKey: v.trim() || undefined }));
-      });
-    new Setting(el).setName(t("settings.openaiModel")).addText((tx) =>
-      tx.setValue(s.openaiModelId).onChange((v) => {
-        s.openaiModelId = v.trim() || "text-embedding-3-small";
-        this.plugin.saveSettings();
-      }),
-    );
-    this.testButton(el, () => new OpenAICompatibleProvider(s.openaiModelId, local.get().openaiBaseUrl, local.get().openaiApiKey));
-  }
-
-  private testButton(el: HTMLElement, make: () => { init(): Promise<void>; dimensions: number }): void {
-    const st = new Setting(el).setName(t("settings.testConnection"));
-    st.addButton((b) =>
-      b.setButtonText(t("settings.testConnection")).onClick(async () => {
-        b.setDisabled(true);
-        try {
-          const p = make();
-          await p.init();
-          st.setDesc(t("settings.testOk", { dims: p.dimensions }));
-        } catch (e) {
-          st.setDesc(t("settings.testFailed", { error: (e as Error).message }));
-        } finally {
-          b.setDisabled(false);
-        }
-      }),
-    );
-  }
-
   private async changeIndexRoot(value: string): Promise<void> {
     const ix = this.plugin.indexer;
     if (value !== "") {
@@ -402,32 +573,32 @@ export class SettingTab extends PluginSettingTab {
     }
     this.plugin.local.update({ indexRootOverride: value || undefined });
     await ix.restart();
-    this.display();
+    this.update(); // the description shows the new location
   }
+
+  // ---- opening and closing ------------------------------------------------------------------
 
   /** Re-create the provider now if its configuration changed. */
   private async applyProviderChange(): Promise<void> {
     const now = this.snap();
-    if (this.snapshot && now.provider !== this.snapshot.provider) {
-      this.snapshot.provider = now.provider;
+    if (now.provider !== this.applied.provider) {
+      this.applied.provider = now.provider;
       await this.plugin.indexer.initProvider();
     }
   }
 
   hide(): void {
-    this.tree?.destroy();
-    this.tree = null;
+    super.hide();
     void this.applyOnClose();
   }
 
   /** Apply changes that are expensive or need confirmation once, when the tab closes. */
   private async applyOnClose(): Promise<void> {
-    const before = this.snapshot;
-    this.snapshot = null;
-    if (!before) return;
     const ix = this.plugin.indexer;
     clampChunkSizes(this.plugin.settings.chunker); // a value may still be mid-edit
+    const before = this.applied;
     const now = this.snap();
+    this.applied = now;
     await this.plugin.flushSettings();
     if (now.provider !== before.provider) {
       await ix.initProvider(); // re-evaluates the manifest (may require a rebuild)

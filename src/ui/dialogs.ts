@@ -23,7 +23,7 @@ export class ConfirmModal extends Modal {
       .addButton((b) => b.setButtonText(t("common.cancel")).onClick(() => this.finish(false)))
       .addButton((b) => {
         b.setButtonText(this.opts.confirmText).onClick(() => this.finish(true));
-        if (this.opts.warning) b.setWarning();
+        if (this.opts.warning) b.setDestructive().setCta();
         else b.setCta();
       });
   }
