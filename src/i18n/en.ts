@@ -144,7 +144,7 @@ const en = {
   "settings.section.provider": "Embedding",
   "settings.provider": "Embedding provider",
   "settings.provider.desc": "Where embeddings are computed.",
-  "settings.provider.transformers": "Built-in (Transformers.js, experimental)",
+  "settings.provider.transformers": "Built-in (Transformers.js, fully local)",
   "settings.provider.ollama": "Ollama (local server)",
   "settings.provider.openai": "OpenAI-compatible API",
   "settings.transformersModel": "Model",

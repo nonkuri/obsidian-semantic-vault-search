@@ -36,8 +36,8 @@ export interface PluginSettings {
 
 export const DEFAULT_SETTINGS: PluginSettings = {
   settingsVersion: 1,
-  // See docs/decisions.md (D-001): M0 throughput fallback applies, Ollama is the default.
-  provider: "ollama",
+  // SPEC §5.2 default. The §5.4 fallback (Ollama) was considered and rejected: see docs/decisions.md D-001.
+  provider: "transformers",
   transformersModelId: "Xenova/multilingual-e5-small",
   ollamaModelId: "bge-m3",
   openaiModelId: "text-embedding-3-small",

@@ -4,13 +4,19 @@
 
 ---
 
-## D-001: デフォルトの埋め込みプロバイダを `ollama` に変更（§5.4 フォールバック）
+## D-001: スループット未達でも §5.4 のフォールバックは適用せず、デフォルトは `transformers` のまま
 
 - **状況**: M0 スパイクで Transformers.js（WASM、4 スレッド）は Obsidian 内で動作したが、デフォルト `maxChars = 800` のチャンクで 5.5 チャンク/秒（i7-13700F）。§10 の目標 10 チャンク/秒（基準は Core i5）に届かない。詳細は `docs/spike-report.md`。
-- **判断**: §5.4 の手順どおり、
-  1. `DEFAULT_SETTINGS.provider = "ollama"`（`src/settings/settings.ts`）。Ollama に接続できない場合は、インストールと `ollama pull <model>` を案内する Notice（15 秒）を出す。
-  2. `transformers` は設定画面で「Built-in (Transformers.js, experimental)」／「内蔵（Transformers.js・実験的）」と表示して残す。機能はすべて実装済み・動作確認済み。
-- **戻し方**: `DEFAULT_SETTINGS.provider` を `"transformers"` に変えるだけ。既存ユーザーの `data.json` には影響しない。
+- **経緯**: 当初は §5.4 の手順どおりデフォルトを `ollama` にし、`transformers` を「実験的」とした。検討の結果、これを取り消した。
+- **フォールバックを適用しない理由**:
+  1. **プラグイン単体で使えなくなる。** Ollama は利用者が別途インストールし、`ollama pull` でモデル（bge-m3 は約 1.2 GB）を取得し、常駐させる必要がある。プラグインからは自動化できない（別ソフトのインストーラ実行は範囲外かつ不適切）。デフォルトにすると、インストール直後は何もできない。
+  2. **基準環境で速くなる保証がない。** §10 の基準は Core i5 相当で GPU を前提としない。Ollama が GPU を使えるのは NVIDIA（CUDA）、一部の AMD（ROCm）、Apple Silicon（Metal）で、Intel の内蔵 GPU は Vulkan 経由で認識されても安定性に問題の報告がある。CPU 計算になると、bge-m3（約 5.7 億パラメータ）は e5-small（約 1.2 億）より計算量が大きく、内蔵方式より速いとは言えない（未計測）。
+  3. **インデックスが大きくなる。** bge-m3 は 1024 次元（e5-small は 384）。10 万チャンクでベクトルだけで約 410 MB となり §10 のメモリ目標（追加 300 MB 以下）を超え、総当たり検索も約 106 ms の見込みで目標（100 ms）をわずかに超える。
+  4. **未達の影響は初回に限られる。** 以降は変更されたノートだけを処理し、検索は 10〜24 ms で目標を大きく下回る。
+- **判断**:
+  - `DEFAULT_SETTINGS.provider = "transformers"`（§5.2 どおり）。設定画面の表示は「内蔵（Transformers.js・完全ローカル）」／「Built-in (Transformers.js, fully local)」とし、「実験的」の表記は付けない。
+  - Ollama と OpenAI 互換 API は、品質や速度を求める利用者向けの選択肢として残す。Ollama 選択時に接続できなければ、インストールと `ollama pull <model>` を案内する Notice（15 秒）を出す。
+  - §10 のスループット目標は、長いチャンクでは未達のまま受け入れる（README に目安を記載）。WebGPU バックエンドでの高速化は v1 の範囲外。
 
 ## D-002: モデル供給は customCache 方式、ORT グルーはビルド時に埋め込み・パッチ
 

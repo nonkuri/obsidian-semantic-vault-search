@@ -137,7 +137,7 @@ const ja: Messages = {
   "settings.section.provider": "埋め込み",
   "settings.provider": "埋め込みプロバイダ",
   "settings.provider.desc": "埋め込みベクトルを計算する場所。",
-  "settings.provider.transformers": "内蔵（Transformers.js・実験的）",
+  "settings.provider.transformers": "内蔵（Transformers.js・完全ローカル）",
   "settings.provider.ollama": "Ollama（ローカルサーバー）",
   "settings.provider.openai": "OpenAI 互換 API",
   "settings.transformersModel": "モデル",

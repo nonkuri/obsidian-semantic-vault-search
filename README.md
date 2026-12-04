@@ -31,8 +31,8 @@ Google Drive などで同期している Vault でも安全に使えるよう設
 
 | プロバイダ | 説明 |
 |------------|------|
-| **Ollama**（デフォルト） | ローカルの [Ollama](https://ollama.com) で埋め込みを計算します。デフォルトのモデルは `bge-m3`。 |
-| 内蔵（Transformers.js・実験的） | プラグイン内で完全ローカルに計算します。初回にモデル（約 120 MB）と実行環境（約 11 MB）をダウンロードします。長い段落では計算が遅めです（[docs/spike-report.md](docs/spike-report.md)）。 |
+| **内蔵（Transformers.js）**（デフォルト） | プラグイン内で完全ローカルに計算します。追加のソフトは不要です。初回にモデル（約 120 MB）と実行環境（約 11 MB）を、確認のうえダウンロードします。最初のインデックス作成は、長いノートが多いと時間がかかります（目安: 長い段落で毎秒 5 チャンク前後。[docs/spike-report.md](docs/spike-report.md)）。 |
+| Ollama | ローカルの [Ollama](https://ollama.com) で埋め込みを計算します。デフォルトのモデルは `bge-m3`。Ollama のインストールが別途必要です。対応 GPU があれば高速です。 |
 | OpenAI 互換 API | `/v1/embeddings` 互換の API を使います。**ノートの本文が外部のサーバーに送信されます。** |
 
 #### Ollama のセットアップ
@@ -44,12 +44,12 @@ Google Drive などで同期している Vault でも安全に使えるよう設
    ollama pull bge-m3
    ```
 
-3. 設定 → Semantic Vault Search で「接続テスト」を押し、成功したら検索パネルの「インデックスを作成」を押します。
+3. 設定 → Semantic Vault Search でプロバイダを「Ollama」に切り替え、「接続テスト」を押します。成功したら検索パネルの「インデックスを作成」を押します。
 
 ### 使い方
 
 1. 設定の「インデックス対象範囲」で、インデックスするフォルダにチェックを付けます（デフォルトは全フォルダ）。
-2. リボンの検索アイコン、またはコマンド「意味検索パネルを開く」でパネルを開き、「インデックスを作成」を押します。作成中も Obsidian は普通に使えます。
+2. リボンの検索アイコン、またはコマンド「意味検索パネルを開く」でパネルを開きます。初回は「モデルをダウンロード」でモデルを取得し、続けて「インデックスを作成」を押します。作成中も Obsidian は普通に使えます。
 3. 検索欄に文章や質問を入力します。パネルの「検索範囲」でフォルダを絞り込めます（再インデックスは不要です）。
 
 #### コマンド
@@ -137,8 +137,8 @@ Desktop only.
 
 | Provider | Description |
 |----------|-------------|
-| **Ollama** (default) | Embeddings are computed by a local [Ollama](https://ollama.com) server. The default model is `bge-m3`. |
-| Built-in (Transformers.js, experimental) | Runs fully inside the plugin. The model (about 120 MB) and runtime (about 11 MB) are downloaded on first use. Slower on long paragraphs (see [docs/spike-report.md](docs/spike-report.md)). |
+| **Built-in (Transformers.js)** (default) | Runs fully inside the plugin; nothing else to install. The model (about 120 MB) and runtime (about 11 MB) are downloaded on first use, after you confirm. The first indexing run takes a while on vaults with many long notes (roughly 5 chunks per second on long paragraphs; see [docs/spike-report.md](docs/spike-report.md)). |
+| Ollama | Embeddings are computed by a local [Ollama](https://ollama.com) server. The default model is `bge-m3`. Ollama must be installed separately; fast with a supported GPU. |
 | OpenAI-compatible API | Any API compatible with `/v1/embeddings`. **Your note text is sent to that server.** |
 
 #### Setting up Ollama
@@ -150,12 +150,12 @@ Desktop only.
    ollama pull bge-m3
    ```
 
-3. In Settings → Semantic Vault Search, click "Test connection", then click "Create index" in the search panel.
+3. In Settings → Semantic Vault Search, switch the provider to "Ollama" and click "Test connection", then click "Create index" in the search panel.
 
 ### Usage
 
 1. In the settings, under "Index scope", check the folders to index (all folders by default).
-2. Open the panel with the search icon in the ribbon or the command "Open semantic search panel", then click "Create index". You can keep working while it runs.
+2. Open the panel with the search icon in the ribbon or the command "Open semantic search panel". The first time, click "Download model", then click "Create index". You can keep working while it runs.
 3. Type a sentence or a question. Narrow the search with the "Search scope" tree in the panel (no re-indexing needed).
 
 #### Commands
