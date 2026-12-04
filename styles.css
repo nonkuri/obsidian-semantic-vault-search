@@ -53,9 +53,9 @@
 .svs-tree-toggle.is-leaf { cursor: default; }
 .svs-tree-toggle svg { width: 14px; height: 14px; }
 .svs-tree-check { margin: 0; flex: none; position: relative; }
-/* Obsidian's theme only styles :checked; draw a dash for the tri-state "indeterminate". */
+/* Obsidian's theme only styles :checked (its check mark is a mask on :checked::after); draw a dash for the tri-state "indeterminate", which is never :checked here. */
 .svs-tree-check:indeterminate { background-color: var(--checkbox-color); border-color: var(--checkbox-color); }
-.svs-tree-check:indeterminate::after { content: ""; position: absolute; left: 50%; top: 50%; width: 55%; height: 2px; transform: translate(-50%, -50%); background-color: var(--checkbox-marker-color, var(--text-on-accent)); -webkit-mask-image: none; mask-image: none; border-radius: 1px; }
+.svs-tree-check:indeterminate::after { content: ""; position: absolute; left: 50%; top: 50%; width: 55%; height: 2px; transform: translate(-50%, -50%); background-color: var(--checkbox-marker-color, var(--text-on-accent)); border-radius: 1px; }
 .svs-tree-check:disabled { cursor: not-allowed; }
 .svs-tree-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .svs-tree-count { flex: none; font-size: var(--font-ui-smaller); color: var(--text-faint); font-variant-numeric: tabular-nums; }

@@ -136,7 +136,22 @@ GitHub のリポジトリで **Settings → Actions → General → Workflow per
 
 注意：審査ボットの実際の設定はこの `recommended` と異なる可能性がある。TypeScript 7 では `typescript-eslint` が動かないため、TypeScript は 5 系のままにする。
 
-### 4.3 その他のガイドライン
+### 4.3 0.1.0 の自動審査結果（2026-12-05）
+
+コミュニティディレクトリの自動審査は、手元の `npm run lint` より厳しい判定をすることがある。結果と対応：
+
+| 区分 | 指摘 | 対応 |
+|------|------|------|
+| **Error** | `obsidianmd/no-unsupported-api`：`src/main.ts` の `await workspace.revealLeaf(leaf)`（Promise を返すのは 1.7.2 以降） | `requireApiVersion("1.7.2")` で分岐。手元の lint では検出されなかった |
+| Warning | CSS `css-masks` が Obsidian 1.4.5 で一部非対応（`styles.css` の `mask-image: none`） | 削除。Obsidian のチェック記号のマスクは `:checked::after` にしか付かず、「一部選択」は `checked = false` なので不要だった |
+| Warning | 依存の脆弱性（`sharp`、`tar`） | `package.json` の `overrides` で修正版に上げた。どちらも Transformers.js の Node 用機能が使うもので、`main.js` には含まれない |
+| Warning / Recommendation | `getSettingDefinitions()` 未実装、`display` と `setWarning` が非推奨 | 1.13.0 以降の API が必要なため保留（4.2 参照） |
+| Warning | Direct Filesystem Access（Node.js `fs`） | 設計上必要（インデックスを Vault 外に置くため）。README の「Files outside the vault」で開示済み |
+| Recommendation | Vault Enumeration、Local Storage | 前者はインデックス対象の列挙に必要。後者は端末ごとの設定（保存先・API キーなど）を同期させないため。README で説明済み |
+
+修正後は、ディレクトリの **Review branch** で `main` を事前に審査してから、新しいバージョンをリリースする。
+
+### 4.4 その他のガイドライン
 
 - コマンド ID にプラグイン ID を含めない：OK（`open-search-view` など）
 - コマンド名にプラグイン名・「command」を含めない：OK
