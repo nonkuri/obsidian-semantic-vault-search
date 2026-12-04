@@ -104,7 +104,9 @@ export function search(store: VectorStore, queryVector: Float32Array, opts: Sear
   if (queryVector.length !== dim) throw new Error(`query dimension ${queryVector.length} != index dimension ${dim}`);
   const topK = Math.max(1, opts.topK);
   const perNote = Math.max(1, opts.maxChunksPerNote);
-  const heap = new TopKHeap(opts.groupByNote ? topK * perNote * 2 : topK);
+  const heap = new TopKHeap(topK);
+  const best = new Map<string, number>();
+  const scores = opts.groupByNote ? new Float64Array(store.slotCount).fill(-Infinity) : null;
   const inScope = compileMatcher(opts.scope);
   const excluded = new Set(opts.excludePaths ?? []);
   const pathOk = new Map<string, boolean>();
@@ -126,9 +128,14 @@ export function search(store: VectorStore, queryVector: Float32Array, opts: Sear
     const base = slot * dim;
     for (let i = 0; i < dim; i++) s += vectors[base + i] * queryVector[i];
     if (s < opts.minScore) continue;
-    if (s > heap.minScore) heap.push(s, slot);
+    if (scores) {
+      scores[slot] = s;
+      const prev = best.get(chunk.path);
+      if (prev === undefined || s > scores[prev]) best.set(chunk.path, slot);
+    } else if (s > heap.minScore) heap.push(s, slot);
   }
 
+  if (scores) for (const slot of best.values()) heap.push(scores[slot], slot);
   const ranked = heap.sorted();
   const toChunk = (score: number, slot: number): SearchHitChunk | null => {
     const c = store.chunks.get(store.chunkIdAt(slot));
@@ -143,7 +150,7 @@ export function search(store: VectorStore, queryVector: Float32Array, opts: Sear
     };
   };
 
-  if (!opts.groupByNote) {
+  if (!scores) {
     const hits: SearchHit[] = [];
     for (const { score, slot } of ranked) {
       const c = toChunk(score, slot);
@@ -153,19 +160,15 @@ export function search(store: VectorStore, queryVector: Float32Array, opts: Sear
     return hits;
   }
 
-  const byPath = new Map<string, SearchHit>();
-  for (const { score, slot } of ranked) {
-    const c = toChunk(score, slot);
-    if (!c) continue;
-    const path = store.chunks.get(c.chunkId)!.path;
-    let hit = byPath.get(path);
-    if (!hit) {
-      hit = { path, score, chunks: [] };
-      byPath.set(path, hit);
+  return ranked.map(({ score, slot }) => {
+    const path = store.chunks.get(store.chunkIdAt(slot))!.path;
+    const matches = new TopKHeap(perNote);
+    for (const id of store.files.get(path)!.chunkIds) {
+      const i = store.chunks.get(id)!.slot;
+      if (scores[i] > matches.minScore) matches.push(scores[i], i);
     }
-    if (hit.chunks.length < perNote) hit.chunks.push(c);
-  }
-  return [...byPath.values()].sort((a, b) => b.score - a.score).slice(0, topK);
+    return { path, score, chunks: matches.sorted().map((m) => toChunk(m.score, m.slot)!) };
+  });
 }
 
 /** Mean of a note's chunk vectors, L2-normalized (for "related notes"). */

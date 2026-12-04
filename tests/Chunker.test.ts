@@ -1,3 +1,5 @@
+import { fitChunks } from "../src/embedding/inputLimit";
+import { migrateSettings } from "../src/settings/settings";
 import { describe, expect, it } from "vitest";
 import { chunkMarkdown, cpCount, DEFAULT_CHUNKER_PARAMS, parseFrontMatter, type ChunkerParams } from "../src/indexing/Chunker";
 
@@ -154,4 +156,31 @@ describe("Chunker", () => {
     const chunks = run("# A\r\nbody text that is long enough\r\n# B\r\nanother body that is long enough");
     expect(chunks.map((c) => c.text)).toEqual(["# A\nbody text that is long enough", "# B\nanother body that is long enough"]);
   });
+});
+
+it("caps short-section merges including leading chunks, gaps and astral characters", () => {
+  const md = "😀".repeat(800) + "\n" + Array.from({ length: 1000 }, (_, i) => "# " + i + "\nx").join("\n");
+  const chunks = run(md);
+  expect(chunks.every((c) => cpCount(c.text) <= 800)).toBe(true);
+  expect(chunks.map((c) => c.text).join("\n")).toBe(md);
+  expect(run("intro\n# " + "B".repeat(798))).toHaveLength(2);
+});
+
+it("respects disabled titles on empty and metadata-only notes", () => {
+  expect(run("", { includeTitle: false })).toEqual([]);
+  expect(run("---\ntags: test\n---", { includeTitle: false })[0].embedText).toBe("tags: test");
+});
+
+it("normalizes inconsistent saved limits", () => {
+  expect(migrateSettings({ chunker: { maxChars: 101, minChars: 500, overlapChars: 99 } }).chunker)
+    .toMatchObject({ maxChars: 101, minChars: 101, overlapChars: 50 });
+});
+
+it("refits complete inputs without losing metadata, body, Unicode or line numbers", () => {
+  const chunks = run("---\ntags: a\n---\n😀あ\n日本語");
+  const fits = (s: string) => cpCount("prefix:" + s) <= 23;
+  const parts = fitChunks(chunks, fits);
+  expect(parts.map((c) => [c.text, c.startLine, c.endLine])).toEqual([["😀あ\n", 3, 3], ["日本語", 4, 4]]);
+  expect(parts.every((c) => fits(c.embedText) && c.embedText.startsWith("Note\ntags: a\n"))).toBe(true);
+  expect(() => fitChunks(chunks, () => false)).toThrow(/limit/);
 });

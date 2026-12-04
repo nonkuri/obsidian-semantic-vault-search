@@ -7,12 +7,14 @@ import { promises as fs } from "fs";
 import { FileSystemAdapter } from "obsidian";
 import { t, type MessageKey } from "../i18n";
 import {
+  prefixesFor,
   isAbortError,
   ModelNotDownloadedError,
   ProviderUnavailableError,
   type EmbeddingProvider,
   type InitProgress,
 } from "../embedding/EmbeddingProvider";
+import { fitChunks } from "../embedding/inputLimit";
 import { ModelStore, formatBytes } from "../embedding/modelStore";
 import { OllamaProvider } from "../embedding/OllamaProvider";
 import { OpenAICompatibleProvider } from "../embedding/OpenAICompatibleProvider";
@@ -24,7 +26,7 @@ import type { LocalSettingsStore } from "../settings/localSettings";
 import { findIndexesForVaultName, IndexStorage, type IndexManifest } from "../store/IndexStorage";
 import { defaultIndexRoot, vaultKey } from "../store/paths";
 import { CorruptIndexError, VectorStore } from "../store/VectorStore";
-import { CHUNKER_VERSION, chunkMarkdown, previewOf, type ChunkOutput } from "./Chunker";
+import { CHUNKER_VERSION, cpCount, chunkMarkdown, previewOf, type ChunkOutput } from "./Chunker";
 import { compileEligibility } from "./filters";
 import { sha256Hex } from "./hash";
 import { IndexQueue, type Prepared, type QueueOp, type QueueProgress } from "./IndexQueue";
@@ -245,8 +247,8 @@ export class Indexer {
       formatVersion: 1,
       vaultName: this.app.vault.getName(),
       vaultBasePath: this.vaultBasePath(),
-      provider: s.provider,
-      modelId: activeModelId(s),
+      provider: this.provider!.id,
+      modelId: this.provider!.modelId,
       dimensions,
       chunkerVersion: CHUNKER_VERSION,
       chunkerParams: { ...s.chunker },
@@ -258,8 +260,9 @@ export class Indexer {
   mismatchReasons(m: IndexManifest): MessageKey[] {
     const s = this.settings;
     const reasons: MessageKey[] = [];
-    if (m.provider !== s.provider) reasons.push("reason.provider");
-    else if (m.modelId !== activeModelId(s)) reasons.push("reason.model");
+    const running = this.providerReady ? this.provider : null;
+    if (m.provider !== s.provider || (running && running.id !== m.provider)) reasons.push("reason.provider");
+    else if (m.modelId !== activeModelId(s) || (running && running.modelId !== m.modelId)) reasons.push("reason.model");
     const p = m.chunkerParams;
     const c = s.chunker;
     if (
@@ -474,7 +477,7 @@ export class Indexer {
     this.refreshFilters();
     const current: FileStat[] = this.eligibleFiles().map((f) => ({ path: f.path, mtime: f.stat.mtime, size: f.stat.size }));
     const inScope = compileMatcher(this.settings.indexScope);
-    const ops = diff(current, [...store.files.values()], inScope);
+    const ops = diff(current, [...store.files.values()], inScope, this.settings.maxFileSizeKB * 1024);
     let upserts = 0;
     const queued: QueueOp[] = [];
     let i = 0;
@@ -510,6 +513,11 @@ export class Indexer {
     this.store = new VectorStore(provider.dimensions);
     this.manifest = null;
     this.manifest = await this.storage.save(this.manifestBase(provider.dimensions), this.store);
+    const reasons = this.mismatchReasons(this.manifest);
+    if (reasons.length) {
+      this.setStatus({ kind: "needs-rebuild", reasons });
+      return;
+    }
     this.setStatus({ kind: "ready" });
     await this.reconcile();
     void this.queue.whenIdle().then(() => {
@@ -534,12 +542,14 @@ export class Indexer {
       confirmText: t("dialog.rebuild.confirm"),
     });
     if (!ok) return;
+    this.setStatus({ kind: "loading" });
     this.queue.clear();
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;
     await this.saving;
     await this.storage.backup();
     await this.startFresh();
+    if (!this.active) return;
     void this.queue.whenIdle().then(() => this.storage.deleteBackup().catch(() => undefined));
   }
 
@@ -620,8 +630,9 @@ export class Indexer {
     if (!this.isTarget(p)) return { kind: "remove" };
     const rec = this.store?.files.get(p);
     const { mtime, size } = file.stat;
-    if (rec && rec.mtime === mtime && rec.size === size && rec.status !== "failed") return { kind: "noop" };
-    if (size > this.settings.maxFileSizeKB * 1024) return { kind: "skip", mtime, size, reason: `larger than ${this.settings.maxFileSizeKB} KB` };
+    const oversized = size > this.settings.maxFileSizeKB * 1024;
+    if (rec && oversized === (rec.status === "skipped") && rec.mtime === mtime && rec.size === size && rec.status !== "failed") return { kind: "noop" };
+    if (oversized) return { kind: "skip", mtime, size, reason: `larger than ${this.settings.maxFileSizeKB} KB` };
     let content: string;
     try {
       content = await this.readWithRetry(file);
@@ -631,7 +642,7 @@ export class Indexer {
     }
     const hash = sha256Hex(content);
     if (rec && rec.hash === hash && rec.status === "indexed") return { kind: "touch", mtime, size };
-    const chunks = chunkMarkdown({ path: p, content, title: file.basename }, this.settings.chunker);
+    const chunks = chunkMarkdown({ path: p, content, title: file.basename }, this.manifest!.chunkerParams);
     return { kind: "embed", mtime, size, hash, chunks };
   }
 
@@ -642,22 +653,26 @@ export class Indexer {
 
   private async commit(op: QueueOp, prepared: Prepared<Prep>): Promise<void> {
     const store = this.store;
-    if (!store || this.readOnly || this.stopped) return;
+    if (!store || !this.active || this.stopped) return;
     switch (op.kind) {
       case "remove":
         if (store.removeFile(op.path)) this.afterCommit();
         return;
       case "rename": {
         const newIn = this.isTarget(op.path);
+        const retitle = this.manifest!.chunkerParams.includeTitle &&
+          op.oldPath.split("/").pop() !== op.path.split("/").pop();
         if (store.files.has(op.oldPath)) {
           if (newIn) {
             store.renameFile(op.oldPath, op.path);
-            console.debug(`[semantic-vault-search] renamed without re-embedding: ${op.oldPath} → ${op.path}`);
+            // Persist invalidation even if the provider fails or the queue is interrupted.
+            if (retitle) store.putFileRecord({ ...store.files.get(op.path)!, status: "failed", hash: "" });
           } else store.removeFile(op.oldPath);
           this.afterCommit();
         }
-        if (newIn && (op.thenUpsert || !store.files.has(op.path))) {
-          await this.commitUpsert(op.path, { ok: true, value: await this.prepareUpsert(op.path) });
+        if (newIn && (retitle || op.thenUpsert || !store.files.has(op.path))) {
+          const value = await this.prepareUpsert(op.path);
+          if (store === this.store && this.active) await this.commitUpsert(op.path, { ok: true, value });
         }
         return;
       }
@@ -677,6 +692,11 @@ export class Indexer {
       return;
     }
     const prep = prepared.value;
+    // The size policy can change while this operation is waiting in the queue.
+    if ("size" in prep && (prep.size > this.settings.maxFileSizeKB * 1024) !== (prep.kind === "skip")) {
+      this.queue.pushMany([{ kind: "upsert", path: p }]);
+      return;
+    }
     const now = Date.now();
     switch (prep.kind) {
       case "noop":
@@ -702,18 +722,22 @@ export class Indexer {
         return;
       }
       case "embed": {
-        const vectors = await this.embedWithHealthCheck(p, prep.chunks.map((c) => c.embedText));
-        if (vectors === null) {
+        const result = await this.embedWithHealthCheck(p, prep.chunks);
+        if (this.store !== store) return;
+        if (prep.size > this.settings.maxFileSizeKB * 1024) {
+          this.queue.pushMany([{ kind: "upsert", path: p }]);
+          return;
+        }
+        if ("error" in result) {
           const rec = store.files.get(p);
-          store.putFileRecord({ path: p, mtime: prep.mtime, size: prep.size, hash: "", chunkIds: rec?.chunkIds ?? [], status: "failed", error: "embedding failed", indexedAt: now });
+          store.putFileRecord({ path: p, mtime: prep.mtime, size: prep.size, hash: "", chunkIds: rec?.chunkIds ?? [], status: "failed", error: result.error, indexedAt: now });
           this.afterCommit();
           return;
         }
-        if (this.store !== store) return; // rebuilt meanwhile
         store.setFile(
           { path: p, mtime: prep.mtime, size: prep.size, hash: prep.hash, status: "indexed", indexedAt: now },
-          prep.chunks.map((c) => ({ path: p, headingPath: c.headingPath, startLine: c.startLine, endLine: c.endLine, preview: previewOf(c.text || c.embedText) })),
-          vectors,
+          result.chunks.map((c) => ({ path: p, headingPath: c.headingPath, startLine: c.startLine, endLine: c.endLine, preview: previewOf(c.text || c.embedText) })),
+          result.vectors,
         );
         this.afterCommit();
         return;
@@ -723,17 +747,21 @@ export class Indexer {
 
   /**
    * Embed a file's chunks. If it fails, check whether the provider itself works: if it does,
-   * the file is marked failed (null); if not, throw so the queue blocks until resumed.
+   * the file is marked failed; if not, throw so the queue blocks until resumed.
    */
-  private async embedWithHealthCheck(p: string, texts: string[]): Promise<Float32Array[] | null> {
+  private async embedWithHealthCheck(p: string, raw: ChunkOutput[]): Promise<{ chunks: ChunkOutput[]; vectors: Float32Array[] } | { error: string }> {
     const provider = this.provider;
     if (!provider || !this.providerReady) throw new ProviderUnavailableError("provider not ready");
     const t0 = performance.now();
     try {
-      const v = await provider.embedDocuments(texts);
+      const prefix = prefixesFor(provider.modelId).passage;
+      const chunks = provider.fitDocuments ? await provider.fitDocuments(raw)
+        : fitChunks(raw, (text) => cpCount(prefix + text) <= provider.maxInputChars);
+      const texts = chunks.map((c) => c.embedText);
+      const v = texts.length ? await provider.embedDocuments(texts) : [];
       this.embedStats.chunks += texts.length;
       this.embedStats.ms += performance.now() - t0;
-      return v;
+      return { chunks, vectors: v };
     } catch (e) {
       console.warn(`[semantic-vault-search] embedding failed for ${p}:`, e);
       try {
@@ -741,7 +769,7 @@ export class Indexer {
       } catch {
         throw e; // provider down: the queue blocks until resumed
       }
-      return null;
+      return { error: (e as Error).message };
     }
   }
 
@@ -763,14 +791,15 @@ export class Indexer {
   }
 
   save(): Promise<void> {
-    if (this.readOnly || !this.store || !this.provider) return this.saving;
+    if (this.readOnly || !this.store || !this.manifest) return this.saving;
     const store = this.store;
     this.commitsSinceSave = 0;
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-    const base = this.manifestBase(store.dim);
+    // Settings may have changed since this store was built.
+    const base = { ...this.manifest, vaultName: this.app.vault.getName(), vaultBasePath: this.vaultBasePath() };
     this.saving = this.saving
       .then(() => this.storage.save(base, store))
       .then((m) => {

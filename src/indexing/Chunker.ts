@@ -1,6 +1,6 @@
 // Markdown → chunks (SPEC §8.2). Pure logic, no Obsidian dependencies.
 
-export const CHUNKER_VERSION = 1;
+export const CHUNKER_VERSION = 2;
 
 export interface ChunkerParams {
   maxChars: number;
@@ -361,25 +361,15 @@ export function chunkMarkdown(input: ChunkInput, params: ChunkerParams): ChunkOu
   // Merge chunks that are too short into the previous one (or the next one if first).
   if (params.minChars > 0 && raw.length > 1) {
     const merged: RawChunk[] = [];
-    let carry: RawChunk | null = null; // a too-short leading chunk waiting for a successor
     for (const c of raw) {
-      let cur: RawChunk = c;
-      if (carry) {
-        cur = { start: carry.start, end: c.end, headingPath: c.headingPath };
-        carry = null;
-      }
-      if (cpCount(body, cur.start, cur.end) < params.minChars) {
-        if (merged.length > 0) {
-          const prev = merged[merged.length - 1];
-          merged[merged.length - 1] = { start: prev.start, end: cur.end, headingPath: prev.headingPath };
-        } else {
-          carry = cur;
-        }
-        continue;
-      }
-      merged.push(cur);
+      const prev = merged[merged.length - 1];
+      const short = cpCount(body, c.start, c.end) < params.minChars;
+      if (prev && (short || cpCount(body, prev.start, prev.end) < params.minChars)
+          && cpCount(body, prev.start, c.end) <= params.maxChars) {
+        prev.end = c.end;
+        if (!short) prev.headingPath = c.headingPath;
+      } else merged.push(c);
     }
-    if (carry) merged.push(carry);
     raw = merged;
   }
 
@@ -387,10 +377,12 @@ export function chunkMarkdown(input: ChunkInput, params: ChunkerParams): ChunkOu
     [params.includeTitle ? input.title : "", headingPath.join(" > "), tagsLine, text].filter(Boolean).join("\n");
 
   if (raw.length === 0) {
+    const embedText = makeEmbed([], "");
+    if (!embedText) return [];
     return [
       {
         text: "",
-        embedText: [input.title, tagsLine].filter(Boolean).join("\n"),
+        embedText,
         headingPath: [],
         startLine: 0,
         endLine: Math.max(0, allLines.length - 1),

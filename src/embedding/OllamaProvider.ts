@@ -47,7 +47,7 @@ export class OllamaProvider implements EmbeddingProvider {
           url: this.url("/api/embed"),
           method: "POST",
           contentType: "application/json",
-          body: JSON.stringify({ model: this.modelId, input, truncate: true }),
+          body: JSON.stringify({ model: this.modelId, input, truncate: false }),
           throw: false,
         });
       } catch (e) {

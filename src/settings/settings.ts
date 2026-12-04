@@ -72,6 +72,10 @@ function sanitizeScope(raw: unknown, fallback: ScopeRules): ScopeRules {
 const num = (v: unknown, d: number, min: number, max: number): number =>
   typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : d;
 
+export function chunkLimits(maxChars: number) {
+  return { maxChars: 8000, overlapChars: Math.min(2000, Math.floor(maxChars / 2)), minChars: Math.min(1000, maxChars) };
+}
+
 /** Merge loaded data with defaults and migrate older versions. */
 export function migrateSettings(raw: unknown): PluginSettings {
   const d = DEFAULT_SETTINGS;
@@ -79,6 +83,8 @@ export function migrateSettings(raw: unknown): PluginSettings {
   // settingsVersion 1 is the first version; future migrations go here, keyed on r.settingsVersion.
   const provider: ProviderId = r.provider === "transformers" || r.provider === "ollama" || r.provider === "openai-compatible" ? r.provider : d.provider;
   const ch = (r.chunker ?? {}) as Partial<ChunkerParams>;
+  const maxChars = Math.round(num(ch.maxChars, d.chunker.maxChars, 100, 8000));
+  const limits = chunkLimits(maxChars);
   return {
     settingsVersion: 1,
     provider,
@@ -86,9 +92,9 @@ export function migrateSettings(raw: unknown): PluginSettings {
     ollamaModelId: typeof r.ollamaModelId === "string" && r.ollamaModelId ? r.ollamaModelId : d.ollamaModelId,
     openaiModelId: typeof r.openaiModelId === "string" && r.openaiModelId ? r.openaiModelId : d.openaiModelId,
     chunker: {
-      maxChars: num(ch.maxChars, d.chunker.maxChars, 100, 8000),
-      overlapChars: num(ch.overlapChars, d.chunker.overlapChars, 0, 2000),
-      minChars: num(ch.minChars, d.chunker.minChars, 0, 1000),
+      maxChars,
+      overlapChars: Math.min(limits.overlapChars, Math.round(num(ch.overlapChars, d.chunker.overlapChars, 0, limits.overlapChars))),
+      minChars: Math.round(num(ch.minChars, d.chunker.minChars, 0, limits.minChars)),
       includeFrontmatter: typeof ch.includeFrontmatter === "boolean" ? ch.includeFrontmatter : d.chunker.includeFrontmatter,
       includeTitle: typeof ch.includeTitle === "boolean" ? ch.includeTitle : d.chunker.includeTitle,
     },

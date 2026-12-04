@@ -12,7 +12,7 @@ import { FolderTreeSelector } from "../scope/FolderTreeSelector";
 import { rulesEqual } from "../scope/ScopeRules";
 import { validateIndexRoot } from "../store/paths";
 import type SemanticVaultSearchPlugin from "../main";
-import type { PluginSettings, ProviderId } from "./settings";
+import { chunkLimits, type PluginSettings, type ProviderId } from "./settings";
 
 interface Snapshot {
   provider: string;
@@ -139,14 +139,30 @@ export class SettingTab extends PluginSettingTab {
       rebuildNote.toggleClass("svs-warning", differs);
     };
     updateRebuildNote();
-    const chunkNum = (name: MessageKey, key: "maxChars" | "overlapChars" | "minChars", min: number, max: number) =>
-      this.numberSetting(containerEl, t(name), s.chunker[key], min, max, (v) => {
-        s.chunker[key] = v;
-        updateRebuildNote();
+    const inputs = new Map<"maxChars" | "overlapChars" | "minChars", HTMLInputElement>();
+    const syncLimits = () => {
+      for (const [key, input] of inputs) {
+        const max = chunkLimits(s.chunker.maxChars)[key];
+        input.max = String(max);
+        s.chunker[key] = Math.max(Number(input.min), Math.min(max, s.chunker[key]));
+        input.value = String(s.chunker[key]);
+      }
+    };
+    for (const key of ["maxChars", "overlapChars", "minChars"] as const) {
+      new Setting(containerEl).setName(t(`settings.${key}`)).addText((tx) => {
+        const input = tx.inputEl;
+        inputs.set(key, input);
+        input.type = "number";
+        input.min = key === "maxChars" ? "100" : "0";
+        input.addEventListener("change", () => {
+          if (Number.isFinite(input.valueAsNumber)) s.chunker[key] = Math.round(input.valueAsNumber);
+          syncLimits();
+          updateRebuildNote();
+          this.plugin.saveSettings();
+        });
       });
-    chunkNum("settings.maxChars", "maxChars", 100, 8000);
-    chunkNum("settings.overlapChars", "overlapChars", 0, 2000);
-    chunkNum("settings.minChars", "minChars", 0, 1000);
+    }
+    syncLimits();
     new Setting(containerEl).setName(t("settings.includeFrontmatter")).addToggle((tg) =>
       tg.setValue(s.chunker.includeFrontmatter).onChange((v) => {
         s.chunker.includeFrontmatter = v;
@@ -407,7 +423,7 @@ export class SettingTab extends PluginSettingTab {
     await this.plugin.flushSettings();
     if (now.provider !== before.provider) {
       await ix.initProvider(); // re-evaluates the manifest (may require a rebuild)
-    } else if (ix.manifest && ix.mismatchReasons(ix.manifest).length > 0 && ix.status.kind === "ready") {
+    } else if (ix.manifest && (ix.status.kind === "needs-rebuild" || (ix.status.kind === "ready" && ix.mismatchReasons(ix.manifest).length > 0))) {
       await ix.evaluateIndex(); // chunker settings changed
     }
     if (now.filters !== before.filters) {
@@ -415,7 +431,7 @@ export class SettingTab extends PluginSettingTab {
       ix.applyIndexScopeRemovals();
     }
     if (now.maxFileSizeKB !== before.maxFileSizeKB && ix.store && ix.active) {
-      ix.queue.pushMany([...ix.store.files.values()].filter((r) => r.status === "skipped").map((r) => ({ kind: "upsert" as const, path: r.path })));
+      ix.queue.pushMany([...ix.store.files.values()].filter((r) => (r.size > now.maxFileSizeKB * 1024) !== (r.status === "skipped")).map((r) => ({ kind: "upsert" as const, path: r.path })));
     }
     if (now.filters !== before.filters || !rulesEqual(now.indexScope, before.indexScope)) {
       await ix.confirmAndAddPending();

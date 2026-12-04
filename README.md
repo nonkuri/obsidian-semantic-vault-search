@@ -24,7 +24,8 @@ Google Drive などで同期している Vault でも安全に使えるよう設
 - 検索範囲のプリセット（保存して切り替え。コマンドからも切替可）
 - 関連ノート：現在のノートと意味の近いノートを表示
 - 選択テキストで検索、モーダルでのクイック検索
-- 変更の自動追従：編集・作成・削除・リネームを検知して差分のみ更新（内容が同じなら mtime が変わっても再計算しません）
+- 分割ルール v2 への更新後は、旧インデックスを一度手動で再構築してください。内蔵モデルはタイトルなどを含む入力全体のトークン数を確認し、必要に応じて本文を再分割します。
+- 変更の自動追従：編集・作成・削除・リネームを検知して差分のみ更新（mtime だけの変更は再計算しません。タイトルを含める場合は改名時に再計算します）
 - Google Drive の競合コピー（`ノート (1).md`）の除外、読み込みの再試行とタイムアウト
 
 ### 埋め込みプロバイダ
@@ -130,6 +131,7 @@ Desktop only.
 - Search scope presets (save and switch, also from commands)
 - Related notes: notes similar to the current one
 - Search with the selected text; quick search in a modal
+- After upgrading to chunker v2, rebuild existing indexes once manually. Built-in models count tokens including metadata and split the body further when necessary. Renaming a note triggers re-embedding when titles are included.
 - Keeps itself up to date: edits, new files, deletions and renames are picked up and only the changed notes are processed (a changed mtime with the same content does not trigger re-embedding)
 - Skips Google Drive conflict copies (`Note (1).md`); retries and times out slow reads
 

@@ -208,13 +208,15 @@ interface IndexManifest {
   modelId: string;           // 例 "sirasagi62/ruri-v3-30m-ONNX"
   dimensions: number;        // 例 256
   chunkerVersion: number;    // Chunker のロジック変更時にインクリメント
-  chunkerParams: { maxChars: number; overlapChars: number; includeFrontmatter: boolean; includeTitle: boolean };
+  chunkerParams: { maxChars: number; overlapChars: number; minChars: number; includeFrontmatter: boolean; includeTitle: boolean };
   createdAt: string;         // ISO8601
   updatedAt: string;
   slotCount: number;         // vectors.f32 の総スロット数
   liveCount: number;         // 有効チャンク数
 }
 ```
+作成時に実際のプロバイダー、モデル、次元数、分割ルールと設定値を manifest に固定する。差分更新はその分割設定を使い、自動保存・終了時の保存で現在の設定値に置き換えない。分割ルール v2 への更新時は旧索引の手動再構築が必要。
+
 `provider / modelId / dimensions / chunkerVersion / chunkerParams` のいずれかが現在設定と不一致なら、インデックスは**無効**とみなし、ユーザーに再構築を促す（自動再構築はしない。理由: Drive 上の大量ファイル読み込みが発生するため）。
 
 **files.json** — Vault 相対パス → ファイルレコード
@@ -266,7 +268,8 @@ interface EmbeddingProvider {
   readonly id: string;                 // "transformers" など
   readonly modelId: string;
   readonly dimensions: number;         // init() 後に確定
-  readonly maxInputChars: number;      // Chunker に渡す上限の目安
+  readonly maxInputChars: number;      // トークン数を取得できない場合の入力文字数の目安
+  fitDocuments?(chunks: ChunkOutput[]): Promise<ChunkOutput[]>;
   init(onProgress?: (p: { phase: "download" | "load"; loaded: number; total: number }) => void): Promise<void>;
   embedDocuments(texts: string[], signal?: AbortSignal): Promise<Float32Array[]>;
   embedQuery(text: string, signal?: AbortSignal): Promise<Float32Array>;
@@ -460,13 +463,19 @@ export function chunkMarkdown(input: ChunkInput, params: ChunkerParams): ChunkOu
 1. YAML フロントマターを分離。`includeFrontmatter=true` の場合は `tags` と `aliases` のみを「`tags: a, b`」形式で各チャンクの `embedText` 先頭に付与。
 2. コードブロック（```` ``` ````/`~~~`）内の見出し記号は見出しとして扱わない。
 3. 見出し（`#`〜`######`）でセクション分割。各セクションは `headingPath`（祖先見出しの配列）を持つ。
-4. セクションが `maxChars`（デフォルト 800 文字）を超える場合、段落（空行）→ 文（`。．.!?！？` + 改行）→ 文字数の順で分割し、`overlapChars`（デフォルト 100 文字）だけ前のチャンク末尾を重ねる。
-5. `minChars`（デフォルト 20 文字）未満のチャンクは直前のチャンクに結合（直前がなければ直後）。
+4. セクションが `maxChars`（デフォルト 800 文字）を超える場合、段落（空行）→ 文（`。．.!?！？` + 改行）→ 文字数の順で分割し、`overlapChars`（デフォルト 100 文字）を上限として前のチャンク末尾を重ねる。
+5. `minChars`（既定 20 文字）は結合の目安とする。隣接区画のどちらかが短い場合、間の改行・空白を含めた本文が `maxChars` 以下のときだけ結合する。収まらない区画は短くても残す。設定画面と読み込み時に整数へ補正し、最大は 100〜8000、最小は 0〜min(1000, 最大)、重複は 0〜min(2000, 最大の半分の切り捨て) に収める。
 6. `embedText = [title, headingPath.join(" > "), tagsLine, text].filter(Boolean).join("\n")`（`includeTitle=true` の場合のみ title を含む）。
-7. 本文が空のノートは、タイトルのみで 1 チャンクを作る。
+7. 本文が空なら有効なタイトル・タグ・別名だけを使う。何も残らなければファイル記録だけを保持し、埋め込みは作成しない。
 8. `startLine` / `endLine` は元ファイル（フロントマター含む）の行番号。
 
 文字数は UTF-16 コードユニットではなく `Array.from(str).length`（コードポイント）で数える。
+
+埋め込みの前に、本文とメタデータにモデルの文書接頭辞を加えた入力全体を検査する。
+
+- 内蔵モデルは Worker のトークナイザーで特殊トークンも含めて数える。トークナイザーとモデルが宣言する有効な上限の小さい方を適用する。上限不明や長すぎる検索クエリはエラーとする。
+- 超過した本文はコードポイント単位で二分し、各片に同じメタデータを付けて再検査する。この追加分割では重複を足さず、行番号・プレビュー・ベクトルを各片に対応させる。本文をこれ以上分けられない場合は理由を記録してファイルを失敗扱いにする。
+- 外部 API は文書全体の文字数を目安とする（Ollama 4000、OpenAI 互換 8000）。Ollama の `/api/embed` には `truncate: false` を指定し、入力超過のエラーを記録する。旧 API・互換サーバーによる切り捨ての有無はサーバーに依存する。
 
 ### 8.3 ファイル読み込み（Google Drive 対策、MUST）
 - 読み込みは `app.vault.cachedRead(file)` を使う。
@@ -491,11 +500,11 @@ export function chunkMarkdown(input: ChunkInput, params: ChunkerParams): ChunkOu
 - 一時停止状態はデバイスローカル設定に保存し、再起動後も維持する。
 
 **upsert(path) の処理**:
-1. `TFile` の `stat.mtime` / `stat.size` が `FileRecord` と一致 → スキップ。
+1. サイズ上限の変更時と差分スキャン時は、上限超過と skipped 状態が一致しないファイルを再判定する。失敗・改名による無効化・サイズ判定の変更がなく、更新日時とサイズが一致すればスキップする。
 2. 読み込み → SHA-256 計算 → `hash` が一致 → `mtime/size` のみ更新してスキップ（**Drive 同期で mtime だけが変わるケースで再埋め込みしない**）。
 3. チャンク分割 → 埋め込み → 旧チャンク削除 → 新チャンク登録 → `FileRecord` 更新。
 
-**rename(old, new)**: 新パスがインデックス対象範囲内なら、`FileRecord` と `ChunkRecord.path` を書き換えるだけで再埋め込みしない。範囲外なら削除。範囲外→範囲内なら upsert。
+**rename(old, new)** では対象内のパスを更新する。タイトルを含める場合にファイル名が変わったら旧記録を無効化し、本文のハッシュが同じでも再埋め込みする。同名の移動だけならベクトルを再利用する。対象外への移動は削除、対象内への移動は upsert とする。
 
 ### 8.5 起動時の差分スキャン（Reconciler）
 `onLayoutReady` 後、インデックス読み込み完了してから実行:
@@ -536,7 +545,7 @@ interface SearchHit {
 search(queryVector: Float32Array, opts: SearchOptions): SearchHit[];
 ```
 - 全有効チャンクに対する総当たり内積（Float32Array 上のループ）。スコープ外チャンクはループ内で `compileMatcher` により早期スキップ。
-- 上位 `topK * maxChunksPerNote * 2` 件をサイズ固定の最小ヒープで保持し、ノート単位に集約、スコア降順で `topK` 件を返す。
+- ノート単位では条件に合う全区画から各ノートの最高スコアを求め、上位 `topK` ノートを選ぶ。選択したノートごとに上位 `maxChunksPerNote` 区画を返す。区画単位では全体の上位 `topK` 件を返す。
 - 10 万チャンク以下では ANN インデックスは不要。
 
 ### 9.2 設定（`data.json`、Drive 経由でデバイス間同期される）
@@ -651,7 +660,7 @@ interface LocalSettings {
 - **受け入れ**:
   - 1,000 ノートのテスト Vault で初回インデックスが完了し、再起動後に再埋め込みが発生しない。
   - ノートを編集 → 3 秒後に該当ノートのみ再インデックスされる。
-  - ノートのリネームで再埋め込みが発生しない（ログで確認）。
+  - タイトルを含める場合だけ改名で再埋め込みが発生する。同名の移動では発生しない。
   - `touch` で mtime のみ変更しても再埋め込みされない。
   - インデックス中に Obsidian を終了 → 再起動で続きから再開する。
   - Vault 内に新規ファイルが一切作成されていない（`.obsidian/plugins/semantic-vault-search/data.json` を除く）。
@@ -712,7 +721,9 @@ interface LocalSettings {
 - コードブロック内の `#` を見出しとみなさない
 - 長いセクションが `maxChars` 以下に分割され、overlap が付与される
 - 日本語の文境界（`。`）で分割される
-- 短すぎるチャンクが結合される
+- 800 文字の本文に短い節を 1,000 個続けても、結合後の本文が上限を超えず末尾まで残る
+- 設定変更後の保存・再読込でも旧索引との不一致を検出する
+- 1 ノートが上位 120 区画を占めても、条件に合う 20 ノートを取得できる
 - フロントマターの tags/aliases が `embedText` に入り、`text` には入らない
 - `startLine`/`endLine` が元ファイルの行番号と一致する
 - 絵文字・サロゲートペアを含むテキストで文字数が正しい

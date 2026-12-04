@@ -137,11 +137,13 @@ export class IndexStorage {
       slotCount: s.slotCount,
       liveCount: s.liveCount,
     };
-    // Write everything to temp files first, then rename in quick succession; manifest last.
+    // Records are mutable. Snapshot their JSON before the first asynchronous write.
+    const chunks = JSON.stringify(s.chunks);
+    const files = JSON.stringify(s.files);
     const vecBytes = Buffer.from(s.vectors.buffer, s.vectors.byteOffset, s.vectors.byteLength);
     await atomicWrite(this.file("vectors.f32"), vecBytes);
-    await atomicWrite(this.file("chunks.json"), JSON.stringify(s.chunks));
-    await atomicWrite(this.file("files.json"), JSON.stringify(s.files));
+    await atomicWrite(this.file("chunks.json"), chunks);
+    await atomicWrite(this.file("files.json"), files);
     await atomicWrite(this.file("manifest.json"), JSON.stringify(full, null, 2));
     return full;
   }

@@ -5,6 +5,7 @@
 // See docs/spike-report.md for why this approach was chosen.
 
 import { env, pipeline, type FeatureExtractionPipeline } from "@huggingface/transformers";
+import { fitChunks } from "./inputLimit";
 import type { MainToWorker, Priority, WorkerToMain } from "./workerProtocol";
 // Emscripten glue (ort-wasm-simd-threaded.mjs, ~20 KB) inlined at build time. ORT imports it
 // dynamically; we hand it over as a Blob URL so nothing is loaded from a CDN.
@@ -65,6 +66,15 @@ interface Task {
 }
 
 let extractor: FeatureExtractionPipeline | null = null;
+function fits(input: string): boolean {
+  if (!extractor) throw new Error("model not initialized");
+  const { tokenizer, model } = extractor;
+  const limits = [tokenizer.model_max_length, model.config.max_position_embeddings]
+    .filter((n) => Number.isSafeInteger(n) && n > 0);
+  if (!limits.length) throw new Error("Missing model token limit");
+  return tokenizer.encode(input, { add_special_tokens: true }).length <= Math.min(...limits);
+}
+
 let seq = 0;
 const queue: Task[] = [];
 const cancelled = new Set<number>();
@@ -93,6 +103,7 @@ async function pump(): Promise<void> {
       }
       try {
         const t0 = performance.now();
+        if (task.priority === "high" && !task.texts.every(fits)) throw new Error("Query exceeds model token limit");
         const out = await extractor(task.texts, { pooling: "mean", normalize: true });
         const dims = out.dims[out.dims.length - 1];
         const data = out.data as Float32Array;
@@ -126,6 +137,13 @@ ${r.stack ?? ""}` : String(r) });
 ctx.onmessage = async (ev: MessageEvent<MainToWorker>) => {
   const msg = ev.data;
   switch (msg.type) {
+    case "fit":
+      try {
+        post({ type: "fitted", id: msg.id, chunks: fitChunks(msg.chunks, (text) => fits(msg.prefix + text)) });
+      } catch (e) {
+        post({ type: "error", id: msg.id, message: (e as Error).message });
+      }
+      break;
     case "file-response": {
       const resolve = pendingFiles.get(msg.reqId);
       pendingFiles.delete(msg.reqId);

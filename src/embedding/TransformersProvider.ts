@@ -1,3 +1,4 @@
+import type { ChunkOutput } from "../indexing/Chunker";
 // Local inference with Transformers.js in a Web Worker (SPEC §5.3).
 
 import workerCode from "virtual:transformers-worker";
@@ -121,6 +122,9 @@ export class TransformersProvider implements EmbeddingProvider {
       case "ready":
         this.settle(msg.id, null, { dimensions: msg.dimensions, loadMs: msg.loadMs });
         return;
+      case "fitted":
+        this.settle(msg.id, null, msg.chunks);
+        return;
       case "result":
         this.settle(msg.id, null, msg.vectors);
         return;
@@ -185,6 +189,16 @@ export class TransformersProvider implements EmbeddingProvider {
     } finally {
       signal?.removeEventListener("abort", onAbort);
     }
+  }
+
+  async fitDocuments(chunks: ChunkOutput[]): Promise<ChunkOutput[]> {
+    const prefix = prefixesFor(this.modelId).passage;
+    const fitted: ChunkOutput[] = [];
+    for (let i = 0; i < chunks.length; i += BATCH) {
+      const batch = await this.call<ChunkOutput[]>({ type: "fit", id: 0, chunks: chunks.slice(i, i + BATCH), prefix });
+      for (const c of batch) fitted.push(c);
+    }
+    return fitted;
   }
 
   async embedDocuments(texts: string[], signal?: AbortSignal): Promise<Float32Array[]> {

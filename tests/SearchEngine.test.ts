@@ -109,3 +109,16 @@ describe("SearchEngine performance (SPEC §10)", () => {
     expect(ms).toBeLessThan(1000); // target is 100 ms on the reference machine; generous for CI
   }, 60_000);
 });
+
+it("returns all top notes even when one note owns the top 120 chunks", () => {
+  const store = new VectorStore(4);
+  for (let i = 0; i < 20; i++) {
+    const path = i + ".md";
+    const vectors = Array.from({ length: i ? 1 : 120 }, () => i ? mix(0, 1, 0.8) : e(0));
+    store.setFile({ path, mtime: 0, size: 0, hash: "", status: "indexed", indexedAt: 0 },
+      vectors.map(() => ({ path, headingPath: [], startLine: 0, endLine: 0, preview: "" })), vectors);
+  }
+  const hits = search(store, e(0), opts());
+  expect(hits).toHaveLength(20);
+  expect(hits[0].chunks).toHaveLength(3);
+});
