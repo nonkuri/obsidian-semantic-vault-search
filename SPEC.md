@@ -69,8 +69,9 @@ Google Drive 上に置かれた Obsidian Vault に対して、ノート内容の
   "name": "Semantic Vault Search",
   "version": "0.1.0",
   "minAppVersion": "1.5.0",
-  "description": "Local semantic search for your vault, with folder-tree scope selection. Works well with Google Drive–synced vaults.",
+  "description": "Search notes by meaning with a local embedding model. Choose the folders to index and search from a checkbox tree. The index is stored on each device outside the vault, so sync never touches it.",
   "author": "nonkuri",
+  "authorUrl": "https://github.com/nonkuri",
   "isDesktopOnly": true
 }
 ```

@@ -1,7 +1,7 @@
 {
   "name": "semantic-vault-search",
   "version": "0.1.0",
-  "description": "Local semantic search for your Obsidian vault, with folder-tree scope selection. Works well with Google Drive–synced vaults.",
+  "description": "Search notes by meaning with a local embedding model. Choose the folders to index and search from a checkbox tree. The index is stored on each device outside the vault, so sync never touches it.",
   "main": "main.js",
   "private": true,
   "type": "module",

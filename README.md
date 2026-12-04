@@ -1,206 +1,183 @@
 # Semantic Vault Search
 
-by nonkuri — [日本語](#日本語) | [English](#english)
+Search your notes by meaning, not just by matching words. Semantic Vault Search finds the notes and paragraphs closest to a sentence or question you type. It works with vaults that mix Japanese and English: a Japanese query can find English notes and the other way round.
 
----
+[日本語の README はこちら](README.ja.md)
 
-## 日本語
+- **Local by default.** The built-in embedding model runs inside Obsidian. Your notes are not sent anywhere unless you choose a cloud API.
+- **The index is stored outside the vault**, on each device. Cloud sync (Google Drive, Dropbox, iCloud, Obsidian Sync…) never touches it, and the only file the plugin writes inside the vault is its own settings file (`.obsidian/plugins/semantic-vault-search/data.json`).
+- **Pick folders from a checkbox tree** to choose what is indexed and what is searched (checked, unchecked or partially checked).
 
-Obsidian の Vault を**意味（セマンティック）検索**するプラグインです。キーワードが一致しなくても、意味の近いノート・段落を見つけます。日本語と英語が混在した Vault にも対応します（日本語で検索して英語のノートがヒットする、など）。
+Desktop only (Windows, macOS, Linux). See [Limitations](#limitations) before you start.
 
-Google Drive などで同期している Vault でも安全に使えるよう設計しています。
+## Features
 
-- **インデックスは Vault の外**（端末ローカル）に保存します。Drive に同期されず、端末ごとに独立したインデックスを持ちます。
-- Vault 内に書き込むのはプラグイン設定（`data.json`）だけです。
-- **フォルダツリーのチェックボックス**で、インデックス対象と検索範囲をフォルダ単位で選べます（親・子・一部選択の 3 状態）。
+- **Search panel** in the right sidebar: results appear as you type, grouped by note, with the matching paragraphs and their heading path.
+  - Click a paragraph to open the note at those lines and highlight them.
+  - Ctrl/Cmd+click opens a new tab, hovering shows a page preview, and dragging a result inserts a link.
+- **Search scope tree** in the panel to narrow the search to some folders, with no re-indexing.
+- **Scope presets**: save a set of folders and switch between them from the panel or a command.
+- **Related notes**: notes whose meaning is closest to the current note.
+- **Search with the selected text**, or search from a quick modal.
+- **Keeps itself up to date**: new, edited, deleted and renamed notes are picked up in the background, and only changed notes are processed. A note whose modification time changed but whose content did not (common with sync clients) is not processed again.
+- **Sync-friendly reading**: retries and time-outs for slow reads, and skips Google Drive conflict copies such as `Note (1).md`.
+- **Pause and resume** indexing at any time; the state survives a restart.
 
-デスクトップ版専用です（モバイル非対応）。
+## Requirements
 
-### 主な機能
+- Obsidian **1.5.0 or later**, desktop app.
+- For the built-in provider: an internet connection the first time, to download the model and the runtime (from 55 MB, see below). After that, everything works offline.
+- For the Ollama provider: [Ollama](https://ollama.com) installed and running.
+- For the OpenAI-compatible provider: an API endpoint and, usually, an API key.
 
-- 右サイドバーの検索パネル：入力しながら検索、検索範囲のフォルダツリー、ノートごとに一致した段落（見出しパス付き）を表示
-  - 段落をクリックすると該当行へジャンプしてハイライト
-  - Ctrl/Cmd+クリックで新しいタブ、ホバーでページプレビュー、ドラッグでリンク挿入
-- 検索範囲のプリセット（保存して切り替え。コマンドからも切替可）
-- 関連ノート：現在のノートと意味の近いノートを表示
-- 選択テキストで検索、モーダルでのクイック検索
-- 分割ルール v2 への更新後は、旧インデックスを一度手動で再構築してください。内蔵モデルはタイトルなどを含む入力全体のトークン数を確認し、必要に応じて本文を再分割します。
-- 変更の自動追従：編集・作成・削除・リネームを検知して差分のみ更新（mtime だけの変更は再計算しません。タイトルを含める場合は改名時に再計算します）
-- Google Drive の競合コピー（`ノート (1).md`）の除外、読み込みの再試行とタイムアウト
+## Installation
 
-### 埋め込みプロバイダ
+### From Community plugins
 
-| プロバイダ | 説明 |
-|------------|------|
-| **内蔵（Transformers.js）**（デフォルト） | プラグイン内で完全ローカルに計算します。追加のソフトは不要です。初回にモデル（約 44 MB）と実行環境（約 11 MB）を、確認のうえダウンロードします。デフォルトのモデルは日本語に強い [Ruri v3](https://huggingface.co/cl-nagoya/ruri-v3-30m)（30m）です。設定で Ruri v3 130m（品質重視）や multilingual-e5（英語中心の Vault 向け）に変えられます。インデックス作成の目安は、長い段落で毎秒 16 チャンク前後（Core i7 での実測。[docs/decisions.md](docs/decisions.md) D-013）。 |
-| Ollama | ローカルの [Ollama](https://ollama.com) で埋め込みを計算します。デフォルトのモデルは `bge-m3`。Ollama のインストールが別途必要です。対応 GPU があれば高速です。 |
-| OpenAI 互換 API | `/v1/embeddings` 互換の API を使います。**ノートの本文が外部のサーバーに送信されます。** |
+1. Open **Settings → Community plugins** and turn off Restricted mode if needed.
+2. Select **Browse**, search for "Semantic Vault Search", then select **Install** and **Enable**.
 
-#### Ollama のセットアップ
+### Manually
 
-1. [ollama.com](https://ollama.com) から Ollama をインストールして起動します。
-2. ターミナルでモデルを取得します。
+1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/nonkuri/obsidian-semantic-vault-search/releases/latest).
+2. Copy them to `<your vault>/.obsidian/plugins/semantic-vault-search/`.
+3. Reload Obsidian and enable "Semantic Vault Search" in **Settings → Community plugins**.
 
-   ```
-   ollama pull bge-m3
-   ```
+## Getting started
 
-3. 設定 → Semantic Vault Search でプロバイダを「Ollama」に切り替え、「接続テスト」を押します。成功したら検索パネルの「インデックスを作成」を押します。
+1. In **Settings → Semantic Vault Search → Index scope**, check the folders you want to index (all folders by default).
+2. Open the panel with the search icon in the ribbon, or run the command **Open semantic search panel**.
+3. The first time, select **Download model**. A dialog shows the files, their size and where they come from; nothing is downloaded until you confirm.
+4. Select **Create index**. Indexing runs in the background; you can keep working, pause it, or close Obsidian and continue later.
+5. Type a sentence or a question in the search box. Use the **Search scope** tree in the panel to narrow the results.
 
-### 使い方
+## Embedding providers
 
-1. 設定の「インデックス対象範囲」で、インデックスするフォルダにチェックを付けます（デフォルトは全フォルダ）。
-2. リボンの検索アイコン、またはコマンド「意味検索パネルを開く」でパネルを開きます。初回は「モデルをダウンロード」でモデルを取得し、続けて「インデックスを作成」を押します。作成中も Obsidian は普通に使えます。
-3. 検索欄に文章や質問を入力します。パネルの「検索範囲」でフォルダを絞り込めます（再インデックスは不要です）。
+| Provider | Where text is processed | Notes |
+|----------|-------------------------|-------|
+| **Built-in (Transformers.js)** — default | Inside Obsidian, on this device | Nothing else to install. Runs on the CPU with WebAssembly. |
+| Ollama | Your [Ollama](https://ollama.com) server (default `http://127.0.0.1:11434`, this computer) | Default model `bge-m3`. Install Ollama and run `ollama pull bge-m3` first. Fast with a supported GPU. |
+| OpenAI-compatible API | The server you configure (default `https://api.openai.com/v1`) | Any `/v1/embeddings`-compatible API. **Your note text is sent to that server**, and the provider may charge for it. |
 
-#### コマンド
+### Built-in models
 
-| コマンド | 内容 |
-|----------|------|
-| 意味検索パネルを開く | 右サイドバーに検索パネルを開く |
-| 意味検索（モーダル） | ポップアップで検索 |
-| 選択テキストで意味検索 | エディタで選択した文章で検索 |
-| インデックスを更新（差分スキャン） | Vault 全体を走査して差分を反映 |
-| インデックスを再構築 | インデックスを作り直す |
-| インデックス作成を一時停止/再開 | |
-| インデックスの状態を表示 | 保存先・件数・失敗ファイルなど |
-| 現在のノートの関連ノートを表示 | |
+| Model | Best for | Download (model + runtime) | Dimensions |
+|-------|----------|----------------------------|------------|
+| `sirasagi62/ruri-v3-30m-ONNX` (default) | Japanese and mixed vaults, fast | about 44 MB + 11 MB | 256 |
+| `sirasagi62/ruri-v3-130m-ONNX` | Japanese, higher quality, slower | about 140 MB + 11 MB | 512 |
+| `Xenova/multilingual-e5-small` | English-heavy and other languages | about 135 MB + 11 MB | 384 |
+| `Xenova/multilingual-e5-base` | English-heavy, higher quality, slower | about 296 MB + 11 MB | 768 |
 
-### インデックスの保存先
+The Ruri v3 models are ONNX conversions of [cl-nagoya/ruri-v3](https://huggingface.co/cl-nagoya/ruri-v3-30m). You can also enter any Hugging Face model ID that provides ONNX weights (see [Limitations](#limitations)).
 
-| OS | 場所 |
-|----|------|
-| Windows | `%LOCALAPPDATA%\ObsidianSemanticVaultSearch` |
-| macOS | `~/Library/Application Support/ObsidianSemanticVaultSearch` |
-| Linux | `${XDG_DATA_HOME:-~/.local/share}/obsidian-semantic-vault-search` |
+As a guide, the default model indexes about 16 chunks per second on long paragraphs on a Core i7 desktop CPU (see [docs/decisions.md](docs/decisions.md), D-013). A vault of 5,000 chunks takes roughly 5 minutes; slower CPUs and the larger models take longer.
 
-設定の「インデックス保存先」で変更できます。Vault の中、Google Drive の中は指定できません。保存先・API キー・サーバー URL・一時停止状態は端末ごとの設定で、Drive では同期されません。
-
-### プライバシーと通信
-
-- テレメトリ（利用状況の送信）は一切ありません。
-- 通信が発生するのは次の場合だけです。
-  - 内蔵プロバイダのモデルのダウンロード（`huggingface.co`、`cdn.jsdelivr.net`）。ダウンロード前にサイズと取得元を表示して確認します。ファイルは SHA-256 で検証します。
-  - Ollama（既定ではこの PC 上の `127.0.0.1:11434`）への送信。
-  - OpenAI 互換 API を選んだ場合の、設定した API への送信。
-- OpenAI 互換 API のキーは Vault 内に保存しません。
-
-### インストール
-
-Community plugins に登録されるまでは手動でインストールします。
-
-1. リリースから `main.js`・`manifest.json`・`styles.css` を取得します。
-2. `<Vault>/.obsidian/plugins/semantic-vault-search/` に置きます。
-3. 設定 → コミュニティプラグインで「Semantic Vault Search」を有効にします。
-
-### 開発
-
-```
-npm install
-npm run dev      # ウォッチビルド
-npm run build    # 型チェック + 本番ビルド（main.js）
-npm test         # 単体テスト（vitest）
-npm run lint     # eslint
-```
-
-設計資料: [SPEC.md](SPEC.md)、[docs/decisions.md](docs/decisions.md)、[docs/spike-report.md](docs/spike-report.md)、[docs/manual-test.md](docs/manual-test.md)
-
-### ライセンス
-
-MIT © nonkuri
-
----
-
-## English
-
-**Semantic search** for your Obsidian vault. Find notes and paragraphs by meaning, even when the words don't match. Works with vaults that mix Japanese and English (for example, a Japanese query can find English notes).
-
-Designed to be safe with vaults synced through Google Drive and similar services:
-
-- **The index lives outside the vault**, on each device. It is never synced, and every device has its own index.
-- The only thing written inside the vault is the plugin's settings (`data.json`).
-- Choose which folders are indexed and searched with a **folder tree of checkboxes** (checked, unchecked or partially checked).
-
-Desktop only.
-
-### Features
-
-- Search panel in the right sidebar: search as you type, a folder tree to narrow the search, and the matching paragraphs of each note with their heading path
-  - Click a paragraph to jump to its lines and highlight them
-  - Ctrl/Cmd+click opens a new tab; hover for a page preview; drag to insert a link
-- Search scope presets (save and switch, also from commands)
-- Related notes: notes similar to the current one
-- Search with the selected text; quick search in a modal
-- After upgrading to chunker v2, rebuild existing indexes once manually. Built-in models count tokens including metadata and split the body further when necessary. Renaming a note triggers re-embedding when titles are included.
-- Keeps itself up to date: edits, new files, deletions and renames are picked up and only the changed notes are processed (a changed mtime with the same content does not trigger re-embedding)
-- Skips Google Drive conflict copies (`Note (1).md`); retries and times out slow reads
-
-### Embedding providers
-
-| Provider | Description |
-|----------|-------------|
-| **Built-in (Transformers.js)** (default) | Runs fully inside the plugin; nothing else to install. The model (about 44 MB) and runtime (about 11 MB) are downloaded on first use, after you confirm. The default model is [Ruri v3](https://huggingface.co/cl-nagoya/ruri-v3-30m) (30m), which is strong on Japanese; in the settings you can switch to Ruri v3 130m (higher quality) or multilingual-e5 (better for English-heavy vaults). Indexing runs at roughly 16 chunks per second on long paragraphs (measured on a Core i7; see [docs/decisions.md](docs/decisions.md) D-013). |
-| Ollama | Embeddings are computed by a local [Ollama](https://ollama.com) server. The default model is `bge-m3`. Ollama must be installed separately; fast with a supported GPU. |
-| OpenAI-compatible API | Any API compatible with `/v1/embeddings`. **Your note text is sent to that server.** |
-
-#### Setting up Ollama
+### Setting up Ollama
 
 1. Install and start Ollama from [ollama.com](https://ollama.com).
-2. Pull the model in a terminal:
+2. In a terminal, run `ollama pull bge-m3`.
+3. In **Settings → Semantic Vault Search**, set the provider to **Ollama** and select **Test connection**. Then select **Create index** in the search panel.
 
-   ```
-   ollama pull bge-m3
-   ```
-
-3. In Settings → Semantic Vault Search, switch the provider to "Ollama" and click "Test connection", then click "Create index" in the search panel.
-
-### Usage
-
-1. In the settings, under "Index scope", check the folders to index (all folders by default).
-2. Open the panel with the search icon in the ribbon or the command "Open semantic search panel". The first time, click "Download model", then click "Create index". You can keep working while it runs.
-3. Type a sentence or a question. Narrow the search with the "Search scope" tree in the panel (no re-indexing needed).
-
-#### Commands
+## Commands
 
 | Command | What it does |
 |---------|--------------|
 | Open semantic search panel | Opens the search panel in the right sidebar |
-| Semantic search (modal) | Search in a pop-up |
-| Semantic search for selected text | Search with the text selected in the editor |
+| Semantic search (modal) | Searches in a pop-up |
+| Semantic search for selected text | Searches with the text selected in the editor |
 | Update index (incremental scan) | Scans the vault and applies the differences |
 | Rebuild index | Builds the index again from scratch |
 | Pause/resume indexing | |
 | Show index status | Location, counts, failed files and more |
 | Show notes related to the current note | |
+| Switch search scope: *preset name* | One command per saved preset |
 
-### Where the index is stored
+No default hotkeys are assigned. You can add your own in **Settings → Hotkeys**.
 
-| OS | Location |
-|----|----------|
+## Files outside the vault
+
+The plugin stores its index and the downloaded model files **outside the vault**, so they are never synced and every device keeps its own copy. This is the main design goal of the plugin: an index inside a synced vault would be uploaded and downloaded on every change and would conflict between devices.
+
+| OS | Default location |
+|----|------------------|
 | Windows | `%LOCALAPPDATA%\ObsidianSemanticVaultSearch` |
 | macOS | `~/Library/Application Support/ObsidianSemanticVaultSearch` |
 | Linux | `${XDG_DATA_HOME:-~/.local/share}/obsidian-semantic-vault-search` |
 
-You can change it under "Index location" in the settings. A folder inside the vault or inside Google Drive is not accepted. The index location, API key, server URLs and the paused state are per-device settings and are not synced.
+Inside that folder:
 
-### Privacy and network use
+- `models/` — downloaded model files and the ONNX Runtime WebAssembly file, shared by all vaults.
+- `vaults/<vault name>-<hash>/` — the index of one vault: `manifest.json`, `files.json`, `chunks.json` (note paths, line numbers and the text of each chunk), `vectors.f32` and a `lock` file.
 
-- No telemetry.
-- The plugin only connects to the network:
-  - to download the built-in provider's model (`huggingface.co`, `cdn.jsdelivr.net`). You are asked first, with the size and source; files are verified with SHA-256.
-  - to send text to Ollama (by default `127.0.0.1:11434` on this computer).
-  - to send text to the OpenAI-compatible API you configured, if you choose that provider.
-- The OpenAI-compatible API key is never stored inside the vault.
+The plugin only reads and writes inside this folder. It also reads the `manifest.json` of the other vaults' indexes there, to offer to take over an index when a vault's path has changed. To remove everything, disable the plugin and delete the folder. **Show index status** and the settings show the exact path, with a button to open it.
 
-### Installation
+You can change it under **Settings → Semantic Vault Search → Index location → Index folder**. A folder inside the vault, a folder that contains the vault, or a path that looks like Google Drive is refused.
 
-Until the plugin is listed in Community plugins, install it manually:
+## Network use
 
-1. Get `main.js`, `manifest.json` and `styles.css` from a release.
-2. Put them in `<Vault>/.obsidian/plugins/semantic-vault-search/`.
-3. Enable "Semantic Vault Search" in Settings → Community plugins.
+There is no telemetry, no account and no payment. The plugin connects to the network only in these cases:
 
-### Development
+| When | Host | What is sent or received | Why |
+|------|------|--------------------------|-----|
+| You confirm the model download (built-in provider) | `huggingface.co` | Downloads the model files | The models are too large to ship with the plugin. Preset models are pinned to a fixed revision and checked with SHA-256. |
+| Same | `cdn.jsdelivr.net` | Downloads `ort-wasm-simd-threaded.wasm` (ONNX Runtime Web 1.22, about 11 MB) | The WebAssembly engine that runs the model. Pinned to a fixed version and checked with SHA-256. |
+| Indexing and searching with Ollama | The Ollama URL you set (default `127.0.0.1:11434`) | Note text and search queries | To compute embeddings. |
+| Indexing and searching with an OpenAI-compatible API | The API URL you set | Note text and search queries, with your API key | To compute embeddings. |
+| **Test connection** | Ollama or the API URL | A short test request | To check the settings. |
+
+With the built-in provider, nothing leaves your computer after the download. The API key and the server URLs are kept in Obsidian's local storage on each device, never in the vault.
+
+## Limitations
+
+### Platform and content
+
+- **Desktop only.** The plugin uses Node.js file APIs and writes to the local disk, so it does not run on Obsidian for iOS or Android.
+- **Markdown notes (`.md`) only.** PDF, Canvas, images and other attachments are not indexed. Embedded notes (`![[...]]`) are not expanded; only the text of the note itself is indexed.
+- From the frontmatter, only `tags` and `aliases` are used (when **Include tags/aliases from front matter** is on). The note title is added to each chunk when **Include note title** is on.
+- The folders `.obsidian`, `.trash` and `.git` are always skipped. If you renamed Obsidian's configuration folder, add it to **Exclude patterns**.
+- Scopes are chosen **by folder**. To leave out single files, use **Exclude patterns** (globs such as `Daily/**` or `**/draft-*.md`).
+- Files larger than **Maximum file size** (1,024 KB by default) are skipped.
+- Files named like a Google Drive conflict copy (`Name (1).md` next to `Name.md` in the same folder) are skipped by default. Turn off **Exclude Google Drive conflict copies** if you name notes that way on purpose.
+
+### Search
+
+- **Semantic search only.** There is no keyword or hybrid search. Exact strings, rare proper nouns, IDs and code may rank poorly; use Obsidian's core search for those.
+- No answer generation or chat: the plugin finds notes, it does not summarize them.
+- Up to **Number of results** notes are shown (20 by default, 200 at most), with up to 3 paragraphs per note.
+- Scores depend on the model and cannot be compared between models.
+- Search compares the query with every chunk in memory (no approximate index). It is designed for up to about 100,000 chunks. The vectors take *dimensions × 4 bytes* per chunk in memory: about 100 MB for 100,000 chunks with the default model, about 400 MB with `bge-m3`.
+
+### Index
+
+- **Each device builds its own index.** Indexes are never shared or synced, so every computer must download the model and index the vault once.
+- **Changing the provider, the model or the chunk settings makes the index invalid.** The plugin does not rebuild it automatically, because a rebuild reads every note again (which, with Google Drive streaming, downloads every note). Run **Rebuild index** when asked. Upgrading from an older chunker version also needs one manual rebuild.
+- Changing the **Index scope** adds or removes notes without a rebuild. Changing the **Search scope** never needs re-indexing.
+- If a section is too long for the model, it is split further. If a piece still cannot be split, the file is marked as failed and listed in **Show index status**.
+- If the same vault is open in two Obsidian windows, only the first one indexes; the other can search but does not update the index.
+- If the vault's path changes (for example a different Google Drive drive letter), the index is looked up by a new key. The plugin offers to take over an existing index with the same vault name.
+- The check that refuses Google Drive as the index location works from the path name (`Google Drive`, `GoogleDrive`, `My Drive`, `マイドライブ`). Folders synced by other services (Dropbox, OneDrive, iCloud Drive…) are not detected; do not choose one.
+
+### Providers
+
+- **Built-in:** runs on the CPU (WebAssembly, up to 4 threads); GPUs are not used. Indexing a large vault the first time can take a long time; it runs in the background and can be paused.
+- **Built-in, custom models:** the model must provide `config.json`, `tokenizer_config.json`, `tokenizer.json` and `onnx/model_quantized.onnx`. Custom models are not checked with SHA-256. Query and document prefixes are added only for known model families (Ruri, E5, nomic-embed, mxbai-embed-large, snowflake-arctic-embed); other models get none.
+- **Ollama and OpenAI-compatible:** input length is estimated by characters (4,000 for Ollama, 8,000 for OpenAI-compatible), not tokens. When the server rejects an input as too long, the plugin splits it and retries. Whether an older or third-party server silently truncates long inputs depends on that server.
+- **OpenAI-compatible:** your note text leaves your computer, and the provider may charge for it. The API key is stored as plain text in Obsidian's local storage for this vault on this device (not encrypted, not in the vault).
+
+### Sync and stability
+
+- The plugin settings (`data.json`) are synced with the vault. Changing settings on two devices at the same time can make your sync service create a conflict copy.
+- The design targets Google Drive for desktop, and reading, retries and conflict copies have been tested on a local disk. A full test on Google Drive for desktop in streaming and mirror modes with two computers is not finished yet ([docs/drive-test-report.md](docs/drive-test-report.md)).
+- The interface is available in English and Japanese. It follows Obsidian's language unless you choose one in the settings.
+
+## Troubleshooting
+
+- **"Index settings have changed. Rebuild the index to search."**: you changed the provider, the model or the chunk settings. Run **Rebuild index**.
+- **Ollama cannot be reached**: make sure Ollama is running, that the model has been pulled (`ollama pull <model>`), and that the URL in the settings is correct. Use **Test connection**.
+- **Some files failed**: open **Show index status** to see the reason and retry. Failed files are also retried on the next incremental scan.
+- **Download failed**: check your connection to `huggingface.co` and `cdn.jsdelivr.net` (a proxy or firewall may block them), then select **Download model** again.
+
+## Development
 
 ```
 npm install
@@ -210,8 +187,15 @@ npm test         # unit tests (vitest)
 npm run lint     # eslint
 ```
 
-Design documents (in Japanese): [SPEC.md](SPEC.md), [docs/decisions.md](docs/decisions.md), [docs/spike-report.md](docs/spike-report.md), [docs/manual-test.md](docs/manual-test.md)
+- Design documents (in Japanese): [SPEC.md](SPEC.md), [docs/decisions.md](docs/decisions.md), [docs/spike-report.md](docs/spike-report.md), [docs/manual-test.md](docs/manual-test.md)
+- Releasing and submitting to the Community directory: [docs/releasing.md](docs/releasing.md)
 
-### License
+Bug reports and suggestions are welcome in [Issues](https://github.com/nonkuri/obsidian-semantic-vault-search/issues).
 
-MIT © nonkuri
+## Third-party software
+
+`main.js` bundles [Transformers.js](https://github.com/huggingface/transformers.js) (Apache-2.0) and [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) (MIT). The models are downloaded from Hugging Face under their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## License
+
+[MIT](LICENSE) © nonkuri
