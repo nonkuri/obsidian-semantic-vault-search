@@ -1,0 +1,16 @@
+# Dependencies & build output
+node_modules/
+main.js
+*.js.map
+
+# Local / personal settings
+.claude/settings.local.json
+.env
+.env.*
+data.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
