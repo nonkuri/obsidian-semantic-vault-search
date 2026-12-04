@@ -2,6 +2,7 @@
 
 import { MarkdownView, Notice, Plugin, TFile, TFolder, type PaneType, type WorkspaceLeaf } from "obsidian";
 import { setLanguage, t } from "./i18n";
+import { obsidianUiLanguage } from "./i18n/uiLanguage";
 import { Indexer } from "./indexing/Indexer";
 import { VaultWatcher } from "./indexing/VaultWatcher";
 import type { ExpandedStore } from "./scope/FolderTreeSelector";
@@ -31,7 +32,7 @@ export default class SemanticVaultSearchPlugin extends Plugin {
 
   async onload(): Promise<void> {
     this.settings = migrateSettings(await this.loadData());
-    setLanguage(this.settings.language);
+    setLanguage(this.settings.language, obsidianUiLanguage());
     setConfigDir(this.app.vault.configDir);
     this.local = new LocalSettingsStore(this.app);
     this.expandedStore = {

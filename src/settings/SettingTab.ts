@@ -3,6 +3,7 @@
 import { Notice, PluginSettingTab, Setting } from "obsidian";
 import * as path from "path";
 import { setLanguage, t, type MessageKey } from "../i18n";
+import { obsidianUiLanguage } from "../i18n/uiLanguage";
 import { formatBytes, PRESET_MODEL_IDS } from "../embedding/modelStore";
 import { OllamaProvider } from "../embedding/OllamaProvider";
 import { OpenAICompatibleProvider } from "../embedding/OpenAICompatibleProvider";
@@ -219,7 +220,7 @@ export class SettingTab extends PluginSettingTab {
         .setValue(s.language)
         .onChange((v) => {
           s.language = v as PluginSettings["language"];
-          setLanguage(s.language);
+          setLanguage(s.language, obsidianUiLanguage());
           this.plugin.saveSettings();
           this.plugin.refreshViews();
           this.display();
