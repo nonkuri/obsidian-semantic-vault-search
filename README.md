@@ -1,0 +1,1 @@
+# obsidian-semantic-vault-search
