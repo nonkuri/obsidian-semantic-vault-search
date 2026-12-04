@@ -1,0 +1,73 @@
+# 設計判断ログ
+
+仕様書（SPEC.md v1.0）から外れた点、仕様書に無いものを追加した点、仕様書が実装方法を委ねていた点の判断を記録する。
+
+---
+
+## D-001: デフォルトの埋め込みプロバイダを `ollama` に変更（§5.4 フォールバック）
+
+- **状況**: M0 スパイクで Transformers.js（WASM、4 スレッド）は Obsidian 内で動作したが、デフォルト `maxChars = 800` のチャンクで 5.5 チャンク/秒（i7-13700F）。§10 の目標 10 チャンク/秒（基準は Core i5）に届かない。詳細は `docs/spike-report.md`。
+- **判断**: §5.4 の手順どおり、
+  1. `DEFAULT_SETTINGS.provider = "ollama"`（`src/settings/settings.ts`）。Ollama に接続できない場合は、インストールと `ollama pull <model>` を案内する Notice（15 秒）を出す。
+  2. `transformers` は設定画面で「Built-in (Transformers.js, experimental)」／「内蔵（Transformers.js・実験的）」と表示して残す。機能はすべて実装済み・動作確認済み。
+- **戻し方**: `DEFAULT_SETTINGS.provider` を `"transformers"` に変えるだけ。既存ユーザーの `data.json` には影響しない。
+
+## D-002: モデル供給は customCache 方式、ORT グルーはビルド時に埋め込み・パッチ
+
+- §5.3 の 2 案から customCache 方式を採用（理由は `docs/spike-report.md` §2.1）。
+- `onnxruntime-web` を `onnxruntime-web/wasm` にエイリアスし、`ort-wasm-simd-threaded.mjs`（グルー）を Worker バンドルに文字列で埋め込む。実行時に Blob URL 化して `wasmPaths.mjs` に渡す。§14-6 の「`wasmPaths` をダウンロード済みファイルの Blob URL に向ける」の変形で、グルー（JS）はバンドル、`.wasm`（バイナリ）はダウンロードとした。グルーは小さい JS のため `main.js` に同梱しても §5.3 の「モデル・`.wasm` を同梱しない」に反しない。
+- Obsidian の Worker は Node 統合が有効なため、Worker バンドルでは `process` を `undefined` に define し、グルーの Node 判定もビルド時に無効化する。期待する文字列が見つからなければビルドを失敗させる。
+- ORT の `.wasm` も SHA-256・サイズをピン留めして検証する（§5.3 の SHOULD をモデル以外にも適用）。
+
+## D-003: スレッド数の判定は「SharedArrayBuffer を postMessage できるか」で行う
+
+- §5.3 は「`SharedArrayBuffer` が使えない場合は 1」とだけ規定。Obsidian では `crossOriginIsolated === false` だが SAB は feature flag で使えるため、`crossOriginIsolated` で判定すると常に 1 スレッドになってしまう。
+- 実際に `MessageChannel` で SAB を送れるかを試して判定する。マルチスレッドでの初期化に失敗した場合は 1 スレッドで再試行する。
+
+## D-004: Transformers.js は v3 系（3.8.1）を使用
+
+- 仕様書（§5.2）が「Transformers.js v3」と指定しているため、新しいメジャーバージョンではなく v3 系の最新を固定した。ORT は transformers が依存する版をそのまま使い、`.wasm` の SHA-256 をこの版に合わせてピン留めしている。
+
+## D-005: `chunks.json` は `{ nextId, chunks }` 形式で保存
+
+- §4.3 は `ChunkRecord` の形のみ規定。「id は単調増加・再利用しない」を再起動後も保証するため、最大 id ではなく次に払い出す id（`nextId`）を一緒に保存する（全チャンク削除後でも id が巻き戻らない）。
+- `chunks` は `ChunkRecord[]`。`vectors.f32`・`files.json`・`manifest.json` は仕様どおり。
+
+## D-006: manifest の `chunkerParams` に `minChars` を含める
+
+- §4.3 の `chunkerParams` は `maxChars / overlapChars / includeFrontmatter / includeTitle` の 4 項目だが、`minChars` もチャンク分割結果を変えるため、不一致判定（再構築の促し）の対象に含めた。
+
+## D-007: 設定 `showScores` を追加
+
+- §9.4 が「スコア（0.00 形式、設定で非表示可）」と要求している一方、§9.2 の `PluginSettings` に該当項目が無いため `showScores: boolean`（デフォルト `true`）を追加した。
+
+## D-008: インデックス対象範囲の追加確認は設定画面を閉じたときに行う
+
+- §8.6「範囲に加わったファイルは確認後キューに追加」。ツリーのチェックを付けるたびにダイアログを出すと操作できないため、設定タブを閉じた時点（`hide()`）でまとめて「N 件のノートをインデックスに追加します（推定 M 分）」と確認する。範囲から外れたファイルの削除はチェックを外した時点で即時に行う。
+- 同様に、プロバイダ・モデル変更による再評価、除外パターン変更の反映、`maxFileSizeKB` 変更時のスキップ済みファイルの再試行も、設定を閉じたときに 1 回だけ行う（`data.json` の保存は 500ms デバウンス、§14-3）。
+
+## D-009: 文分割で `.` は直後が空白・改行の場合のみ区切りとする
+
+- §8.2-4 の文区切り「`。．.!?！？` + 改行」をそのまま適用すると `3.14`、`v1.0`、`example.com` などが分割されるため、半角 `.` は直後が空白／改行／末尾のときのみ文末とみなす。全角記号は従来どおり。
+
+## D-010: 仕様書のディレクトリ構成に無い補助ファイル
+
+責務を分けてテストしやすくするために追加した（いずれも仕様書の機能の範囲内）:
+
+| ファイル | 内容 |
+|----------|------|
+| `src/indexing/filters.ts` | §8.1 の対象判定（glob 除外、隠しフォルダ、Drive 競合コピー）。純粋関数 |
+| `src/embedding/workerProtocol.ts` | Worker とメインスレッド間のメッセージ型 |
+| `src/ui/dialogs.ts` | 確認ダイアログ・テキスト入力ダイアログ（ダウンロード確認、再構築確認、プリセット名入力） |
+| `src/virtual.d.ts` | esbuild の仮想モジュール（Worker 文字列、ORT グルー）の型宣言 |
+| `tests/IndexQueue.test.ts`, `tests/filters-paths.test.ts` | 追加の単体テスト（キュー、glob、パス・Vault キー、設定マイグレーション、i18n キー一致、ORT ピン） |
+| `vitest.config.ts`, `eslint.config.mjs`, `LICENSE` | ツール設定・ライセンス表記（MIT, nonkuri） |
+| `docs/manual-test.md`, `docs/drive-test-report.md` | §13.2・M4 が要求する文書 |
+
+## D-011: Vault キーの sanitize は仕様書の文字クラスどおり
+
+- §4.2 の `[^A-Za-z0-9_\-ぁ-んァ-ヶ一-龠]` には長音符「ー」や「々」が含まれないため、これらも `_` に置換される（例: `ノート` → `ノ_ト`）。Vault キーはディレクトリ名に使うだけで表示されないため、仕様書の正規表現を変えずにそのまま実装した（変えると既存インデックスのキーが変わるため、後からの変更は避けるべき）。
+
+## D-012: ステータスモーダルのノート数
+
+- 「ノート数」はインデックス済み（`status: "indexed"`）の件数とし、サイズ超過でスキップしたファイルがあれば「（サイズ超過でスキップ N 件）」と併記する。ステータスバーの表示（`SVS: 準備完了 (N notes)`）と数字を一致させるため。

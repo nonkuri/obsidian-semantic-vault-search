@@ -1,0 +1,9 @@
+{
+  "id": "semantic-vault-search",
+  "name": "Semantic Vault Search",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Local semantic search for your vault, with folder-tree scope selection. Works well with Google Drive–synced vaults.",
+  "author": "nonkuri",
+  "isDesktopOnly": true
+}

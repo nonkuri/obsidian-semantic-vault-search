@@ -1,0 +1,35 @@
+{
+  "name": "semantic-vault-search",
+  "version": "0.1.0",
+  "description": "Local semantic search for your Obsidian vault, with folder-tree scope selection. Works well with Google Drive–synced vaults.",
+  "main": "main.js",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc --noEmit --skipLibCheck && node esbuild.config.mjs production",
+    "test": "vitest run",
+    "lint": "eslint src tests"
+  },
+  "keywords": [
+    "obsidian",
+    "semantic-search",
+    "embeddings"
+  ],
+  "author": "nonkuri",
+  "license": "MIT",
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/node": "^22.20.7",
+    "builtin-modules": "^4.0.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^9.39.5",
+    "obsidian": "^1.16.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^3.8.1"
+  }
+}

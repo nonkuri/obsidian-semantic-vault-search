@@ -1,0 +1,74 @@
+/* Semantic Vault Search — by nonkuri */
+
+.svs-muted { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.svs-pad { padding: var(--size-4-2) var(--size-4-1); }
+.svs-error { color: var(--text-error); }
+.svs-warning { color: var(--text-warning); }
+
+/* ---- search view ---- */
+.svs-view { display: flex; flex-direction: column; gap: var(--size-4-2); padding: var(--size-4-2); }
+.svs-search-input input { width: 100%; }
+.svs-scope { border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); }
+.svs-scope-header { display: flex; align-items: center; gap: var(--size-4-1); padding: var(--size-4-1) var(--size-4-2); cursor: pointer; font-size: var(--font-ui-small); color: var(--text-muted); }
+.svs-scope-header:hover { color: var(--text-normal); }
+.svs-scope-chevron { display: inline-flex; }
+.svs-scope-chevron svg { width: 14px; height: 14px; }
+.svs-scope-body { padding: 0 var(--size-4-2) var(--size-4-2); }
+.svs-scope-body.is-collapsed { display: none; }
+.svs-preset-row { margin-bottom: var(--size-4-1); }
+.svs-preset-select { width: 100%; }
+.svs-scope-tree .svs-tree-body { max-height: 320px; }
+.svs-state:empty { display: none; }
+.svs-state { display: flex; flex-direction: column; gap: var(--size-4-2); padding: var(--size-4-2); background: var(--background-secondary); border-radius: var(--radius-s); }
+.svs-state-msg { font-size: var(--font-ui-small); }
+.svs-state button { align-self: flex-start; }
+.svs-progress { width: 100%; }
+.svs-results { display: flex; flex-direction: column; gap: var(--size-4-1); overflow-y: auto; }
+.svs-related-header { font-size: var(--font-ui-small); color: var(--text-muted); padding: 0 var(--size-4-1); }
+.svs-result { padding: var(--size-4-1) var(--size-4-1) var(--size-4-2); border-bottom: 1px solid var(--background-modifier-border); }
+.svs-result-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--size-4-2); cursor: pointer; }
+.svs-result-head:hover .svs-result-name { text-decoration: underline; }
+.svs-result-name { font-weight: var(--font-semibold); color: var(--text-normal); }
+.svs-result-score { font-size: var(--font-ui-smaller); color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.svs-result-folder { font-size: var(--font-ui-smaller); color: var(--text-faint); }
+.svs-result-chunks { display: flex; flex-direction: column; gap: 2px; margin-top: var(--size-4-1); }
+.svs-chunk { padding: 2px var(--size-4-2); border-left: 2px solid var(--background-modifier-border); cursor: pointer; border-radius: 0 var(--radius-s) var(--radius-s) 0; }
+.svs-chunk:hover { background: var(--background-modifier-hover); border-left-color: var(--interactive-accent); }
+.svs-chunk-heading { font-size: var(--font-ui-smaller); color: var(--text-accent); }
+.svs-chunk-preview { font-size: var(--font-ui-small); color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* ---- folder tree ---- */
+.svs-tree { display: flex; flex-direction: column; gap: var(--size-4-1); }
+.svs-tree-header { display: flex; gap: var(--size-4-1); flex-wrap: wrap; }
+.svs-tree-filter { flex: 1 1 100%; min-width: 0; }
+.svs-tree-btn:first-of-type { margin-left: auto; }
+.svs-tree-btn { font-size: var(--font-ui-smaller); }
+.svs-tree-body { overflow: auto; max-height: 420px; outline: none; border-radius: var(--radius-s); }
+.svs-tree-body:focus-visible { box-shadow: 0 0 0 2px var(--background-modifier-border-focus); }
+.svs-tree-row { display: flex; align-items: center; gap: 4px; padding: 1px 4px 1px calc(4px + var(--svs-depth, 0) * 16px); border-radius: var(--radius-s); font-size: var(--font-ui-small); }
+.svs-tree-row:hover { background: var(--background-modifier-hover); }
+.svs-tree-row.is-focused { background: var(--background-modifier-active-hover); }
+.svs-tree-row.is-disabled { opacity: 0.45; }
+.svs-tree-toggle { width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--text-muted); flex: none; }
+.svs-tree-toggle.is-leaf { cursor: default; }
+.svs-tree-toggle svg { width: 14px; height: 14px; }
+.svs-tree-check { margin: 0; flex: none; position: relative; }
+/* Obsidian's theme only styles :checked; draw a dash for the tri-state "indeterminate". */
+.svs-tree-check:indeterminate { background-color: var(--checkbox-color); border-color: var(--checkbox-color); }
+.svs-tree-check:indeterminate::after { content: ""; position: absolute; left: 50%; top: 50%; width: 55%; height: 2px; transform: translate(-50%, -50%); background-color: var(--checkbox-marker-color, var(--text-on-accent)); -webkit-mask-image: none; mask-image: none; border-radius: 1px; }
+.svs-tree-check:disabled { cursor: not-allowed; }
+.svs-tree-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.svs-tree-count { flex: none; font-size: var(--font-ui-smaller); color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.svs-tree-children.is-collapsed { display: none; }
+
+/* ---- settings / modals ---- */
+.svs-settings-tree { border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); padding: var(--size-4-2); margin-bottom: var(--size-4-4); }
+.svs-status-table { width: 100%; border-collapse: collapse; margin-bottom: var(--size-4-2); }
+.svs-status-table th { text-align: left; font-weight: var(--font-normal); color: var(--text-muted); padding: 2px var(--size-4-2) 2px 0; white-space: nowrap; vertical-align: top; }
+.svs-status-table td { padding: 2px 0; word-break: break-all; }
+.svs-failed-list { max-height: 200px; overflow-y: auto; font-size: var(--font-ui-small); }
+.svs-download-list { font-size: var(--font-ui-small); }
+.svs-download-list .svs-muted { word-break: break-all; }
+.svs-suggestion-head { display: flex; justify-content: space-between; gap: var(--size-4-2); }
+.svs-suggestion-preview { font-size: var(--font-ui-smaller); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.svs-statusbar { cursor: pointer; }
