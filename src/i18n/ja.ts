@@ -114,6 +114,8 @@ const ja: Messages = {
   "notice.notIndexedYet": "このノートはまだインデックスされていません。",
   "notice.downloadFailed": "モデルのダウンロードに失敗しました: {error}",
   "notice.indexRootRejected": "この場所は使用できません: {reason}",
+  "notice.rebuildFailed": "Semantic Vault Search: インデックスを作成できませんでした（{error}）。既存のインデックスはそのまま残しています。",
+  "error.queryTooLong": "検索テキストがモデルの上限を超えています。短くしてもう一度検索してください。",
   "notice.renameNoReembed": "{from} → {to} を再埋め込みなしでリネームしました。",
   "dialog.download.title": "埋め込みモデルのダウンロード",
   "dialog.download.body": "以下のファイルをダウンロードし、{dir} に保存します。アップロードは行いません。",

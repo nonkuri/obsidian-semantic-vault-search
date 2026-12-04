@@ -1,5 +1,7 @@
-import type { ChunkOutput } from "../indexing/Chunker";
 // Embedding provider abstraction (SPEC §5.1).
+
+import { t } from "../i18n";
+import type { ChunkOutput } from "../indexing/Chunker";
 
 export interface InitProgress {
   phase: "download" | "load";
@@ -33,6 +35,27 @@ export class ProviderUnavailableError extends Error {
     super(message);
     this.name = "ProviderUnavailableError";
   }
+}
+
+/** A document is longer than the model accepts: the caller splits it and tries again. */
+export class InputTooLongError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InputTooLongError";
+  }
+}
+
+/** A search query is longer than the model accepts. The message is shown to the user. */
+export class QueryTooLongError extends Error {
+  constructor() {
+    super(t("error.queryTooLong"));
+    this.name = "QueryTooLongError";
+  }
+}
+
+/** HTTP errors that report an input over the model's context (Ollama, OpenAI-compatible servers). */
+export function isInputTooLongResponse(status: number, text: string | undefined): boolean {
+  return status >= 400 && /context length|context window|too long|too many tokens|maximum.{0,20}tokens/i.test(text ?? "");
 }
 
 export function abortError(): Error {

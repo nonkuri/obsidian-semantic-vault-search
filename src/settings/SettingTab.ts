@@ -12,7 +12,7 @@ import { FolderTreeSelector } from "../scope/FolderTreeSelector";
 import { rulesEqual } from "../scope/ScopeRules";
 import { validateIndexRoot } from "../store/paths";
 import type SemanticVaultSearchPlugin from "../main";
-import { chunkLimits, type PluginSettings, type ProviderId } from "./settings";
+import { chunkLimits, clampChunkSizes, type PluginSettings, type ProviderId } from "./settings";
 
 interface Snapshot {
   provider: string;
@@ -141,10 +141,10 @@ export class SettingTab extends PluginSettingTab {
     updateRebuildNote();
     const inputs = new Map<"maxChars" | "overlapChars" | "minChars", HTMLInputElement>();
     const syncLimits = () => {
+      clampChunkSizes(s.chunker);
+      const limits = chunkLimits(s.chunker.maxChars);
       for (const [key, input] of inputs) {
-        const max = chunkLimits(s.chunker.maxChars)[key];
-        input.max = String(max);
-        s.chunker[key] = Math.max(Number(input.min), Math.min(max, s.chunker[key]));
+        input.max = String(limits[key]);
         input.value = String(s.chunker[key]);
       }
     };
@@ -154,8 +154,15 @@ export class SettingTab extends PluginSettingTab {
         inputs.set(key, input);
         input.type = "number";
         input.min = key === "maxChars" ? "100" : "0";
+        // Keep every keystroke (closing the settings may not fire "change"); the value is
+        // clamped once editing ends, and again when the settings close.
+        input.addEventListener("input", () => {
+          if (!Number.isFinite(input.valueAsNumber)) return;
+          s.chunker[key] = input.valueAsNumber;
+          updateRebuildNote();
+          this.plugin.saveSettings();
+        });
         input.addEventListener("change", () => {
-          if (Number.isFinite(input.valueAsNumber)) s.chunker[key] = Math.round(input.valueAsNumber);
           syncLimits();
           updateRebuildNote();
           this.plugin.saveSettings();
@@ -419,6 +426,7 @@ export class SettingTab extends PluginSettingTab {
     this.snapshot = null;
     if (!before) return;
     const ix = this.plugin.indexer;
+    clampChunkSizes(this.plugin.settings.chunker); // a value may still be mid-edit
     const now = this.snap();
     await this.plugin.flushSettings();
     if (now.provider !== before.provider) {

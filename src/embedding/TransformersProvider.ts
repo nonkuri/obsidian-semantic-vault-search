@@ -7,6 +7,7 @@ import {
   ModelNotDownloadedError,
   prefixesFor,
   ProviderUnavailableError,
+  QueryTooLongError,
   throwIfAborted,
   type EmbeddingProvider,
   type InitProgress,
@@ -133,7 +134,7 @@ export class TransformersProvider implements EmbeddingProvider {
           console.error("[semantic-vault-search] worker:", msg.message);
           return;
         }
-        this.settle(msg.id, msg.aborted ? abortError() : new ProviderUnavailableError(msg.message));
+        this.settle(msg.id, msg.aborted ? abortError() : msg.queryTooLong ? new QueryTooLongError() : new ProviderUnavailableError(msg.message));
         return;
     }
   }

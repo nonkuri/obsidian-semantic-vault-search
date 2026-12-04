@@ -1,5 +1,5 @@
 import { fitChunks } from "../src/embedding/inputLimit";
-import { migrateSettings } from "../src/settings/settings";
+import { clampChunkSizes, migrateSettings } from "../src/settings/settings";
 import { describe, expect, it } from "vitest";
 import { chunkMarkdown, cpCount, DEFAULT_CHUNKER_PARAMS, parseFrontMatter, type ChunkerParams } from "../src/indexing/Chunker";
 
@@ -174,6 +174,15 @@ it("respects disabled titles on empty and metadata-only notes", () => {
 it("normalizes inconsistent saved limits", () => {
   expect(migrateSettings({ chunker: { maxChars: 101, minChars: 500, overlapChars: 99 } }).chunker)
     .toMatchObject({ maxChars: 101, minChars: 101, overlapChars: 50 });
+});
+
+it("clamps chunk sizes typed in the settings to integers within their limits", () => {
+  const c = { maxChars: 50.6, overlapChars: 999, minChars: -3 };
+  clampChunkSizes(c);
+  expect(c).toEqual({ maxChars: 100, overlapChars: 50, minChars: 0 });
+  const d = { maxChars: 1000.4, overlapChars: 99.5, minChars: 1000.6 };
+  clampChunkSizes(d);
+  expect(d).toEqual({ maxChars: 1000, overlapChars: 100, minChars: 1000 });
 });
 
 it("refits complete inputs without losing metadata, body, Unicode or line numbers", () => {

@@ -120,6 +120,8 @@ const en = {
   "notice.notIndexedYet": "This note is not indexed yet.",
   "notice.downloadFailed": "Model download failed: {error}",
   "notice.indexRootRejected": "This location cannot be used: {reason}",
+  "notice.rebuildFailed": "Semantic Vault Search: could not create the index ({error}). Any existing index was kept.",
+  "error.queryTooLong": "The search text is longer than the model accepts. Shorten it and try again.",
   "notice.renameNoReembed": "Renamed {from} → {to} without re-embedding.",
   "dialog.download.title": "Download embedding model",
   "dialog.download.body": "The following files will be downloaded and stored in {dir}. Nothing is uploaded.",

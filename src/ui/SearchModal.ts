@@ -1,6 +1,7 @@
 // Quick semantic search in a SuggestModal (SPEC §9.5).
 
 import { SuggestModal, type App } from "obsidian";
+import { QueryTooLongError } from "../embedding/EmbeddingProvider";
 import { t } from "../i18n";
 import type { SearchHit } from "../search/SearchEngine";
 import type SemanticVaultSearchPlugin from "../main";
@@ -40,7 +41,8 @@ export class SearchModal extends SuggestModal<SearchHit> {
       const vec = await ix.embedQuery(q, ctrl.signal);
       if (!vec || my !== this.seq) return [];
       return ix.search(vec, { scope: this.plugin.settings.searchScope });
-    } catch {
+    } catch (e) {
+      if (e instanceof QueryTooLongError && my === this.seq) this.emptyStateText = e.message;
       return [];
     }
   }

@@ -24,4 +24,4 @@ export type WorkerToMain =
   | { type: "ready"; id: number; dimensions: number; loadMs: number }
   | { type: "fitted"; id: number; chunks: ChunkOutput[] }
   | { type: "result"; id: number; vectors: Float32Array[]; ms: number }
-  | { type: "error"; id: number; message: string; aborted?: boolean };
+  | { type: "error"; id: number; message: string; aborted?: boolean; queryTooLong?: boolean };

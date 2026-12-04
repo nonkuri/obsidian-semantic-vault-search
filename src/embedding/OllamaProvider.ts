@@ -2,9 +2,12 @@
 
 import { requestUrl } from "obsidian";
 import {
+  InputTooLongError,
+  isInputTooLongResponse,
   normalizeVector,
   prefixesFor,
   ProviderUnavailableError,
+  QueryTooLongError,
   throwIfAborted,
   type EmbeddingProvider,
   type InitProgress,
@@ -57,7 +60,7 @@ export class OllamaProvider implements EmbeddingProvider {
       if (r.status === 404 && !/model/i.test(r.text ?? "")) {
         this.legacy = true;
       } else if (r.status >= 400) {
-        throw new ProviderUnavailableError(`Ollama HTTP ${r.status}: ${r.text?.slice(0, 300)}`);
+        throw this.httpError(r.status, r.text);
       } else {
         const emb = (r.json as { embeddings?: number[][] }).embeddings;
         if (!Array.isArray(emb) || emb.length !== input.length) throw new ProviderUnavailableError("unexpected response from Ollama");
@@ -74,10 +77,15 @@ export class OllamaProvider implements EmbeddingProvider {
         body: JSON.stringify({ model: this.modelId, prompt }),
         throw: false,
       });
-      if (r.status >= 400) throw new ProviderUnavailableError(`Ollama HTTP ${r.status}: ${r.text?.slice(0, 300)}`);
+      if (r.status >= 400) throw this.httpError(r.status, r.text);
       out.push(normalizeVector((r.json as { embedding: number[] }).embedding));
     }
     return out;
+  }
+
+  private httpError(status: number, text: string | undefined): Error {
+    const message = `Ollama HTTP ${status}: ${text?.slice(0, 300)}`;
+    return isInputTooLongResponse(status, text) ? new InputTooLongError(message) : new ProviderUnavailableError(message);
   }
 
   async embedDocuments(texts: string[], signal?: AbortSignal): Promise<Float32Array[]> {
@@ -91,7 +99,11 @@ export class OllamaProvider implements EmbeddingProvider {
 
   async embedQuery(text: string, signal?: AbortSignal): Promise<Float32Array> {
     const { query } = prefixesFor(this.modelId);
-    return (await this.raw([query + text], signal))[0];
+    try {
+      return (await this.raw([query + text], signal))[0];
+    } catch (e) {
+      throw e instanceof InputTooLongError ? new QueryTooLongError() : e;
+    }
   }
 
   async dispose(): Promise<void> {

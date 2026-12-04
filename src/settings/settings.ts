@@ -76,6 +76,14 @@ export function chunkLimits(maxChars: number) {
   return { maxChars: 8000, overlapChars: Math.min(2000, Math.floor(maxChars / 2)), minChars: Math.min(1000, maxChars) };
 }
 
+/** Round chunk sizes to integers within their limits (SPEC §8.2), in place. */
+export function clampChunkSizes(c: Pick<ChunkerParams, "maxChars" | "overlapChars" | "minChars">): void {
+  c.maxChars = Math.round(Math.min(8000, Math.max(100, c.maxChars)));
+  const limits = chunkLimits(c.maxChars);
+  c.overlapChars = Math.round(Math.min(limits.overlapChars, Math.max(0, c.overlapChars)));
+  c.minChars = Math.round(Math.min(limits.minChars, Math.max(0, c.minChars)));
+}
+
 /** Merge loaded data with defaults and migrate older versions. */
 export function migrateSettings(raw: unknown): PluginSettings {
   const d = DEFAULT_SETTINGS;
@@ -83,21 +91,21 @@ export function migrateSettings(raw: unknown): PluginSettings {
   // settingsVersion 1 is the first version; future migrations go here, keyed on r.settingsVersion.
   const provider: ProviderId = r.provider === "transformers" || r.provider === "ollama" || r.provider === "openai-compatible" ? r.provider : d.provider;
   const ch = (r.chunker ?? {}) as Partial<ChunkerParams>;
-  const maxChars = Math.round(num(ch.maxChars, d.chunker.maxChars, 100, 8000));
-  const limits = chunkLimits(maxChars);
+  const chunker: ChunkerParams = {
+    maxChars: num(ch.maxChars, d.chunker.maxChars, 100, 8000),
+    overlapChars: num(ch.overlapChars, d.chunker.overlapChars, 0, 2000),
+    minChars: num(ch.minChars, d.chunker.minChars, 0, 1000),
+    includeFrontmatter: typeof ch.includeFrontmatter === "boolean" ? ch.includeFrontmatter : d.chunker.includeFrontmatter,
+    includeTitle: typeof ch.includeTitle === "boolean" ? ch.includeTitle : d.chunker.includeTitle,
+  };
+  clampChunkSizes(chunker);
   return {
     settingsVersion: 1,
     provider,
     transformersModelId: typeof r.transformersModelId === "string" && r.transformersModelId ? r.transformersModelId : d.transformersModelId,
     ollamaModelId: typeof r.ollamaModelId === "string" && r.ollamaModelId ? r.ollamaModelId : d.ollamaModelId,
     openaiModelId: typeof r.openaiModelId === "string" && r.openaiModelId ? r.openaiModelId : d.openaiModelId,
-    chunker: {
-      maxChars,
-      overlapChars: Math.min(limits.overlapChars, Math.round(num(ch.overlapChars, d.chunker.overlapChars, 0, limits.overlapChars))),
-      minChars: Math.round(num(ch.minChars, d.chunker.minChars, 0, limits.minChars)),
-      includeFrontmatter: typeof ch.includeFrontmatter === "boolean" ? ch.includeFrontmatter : d.chunker.includeFrontmatter,
-      includeTitle: typeof ch.includeTitle === "boolean" ? ch.includeTitle : d.chunker.includeTitle,
-    },
+    chunker,
     indexScope: sanitizeScope(r.indexScope, d.indexScope),
     searchScope: sanitizeScope(r.searchScope, d.searchScope),
     searchScopePresets: Array.isArray(r.searchScopePresets)

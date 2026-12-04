@@ -8,13 +8,14 @@ import { FileSystemAdapter } from "obsidian";
 import { t, type MessageKey } from "../i18n";
 import {
   prefixesFor,
+  InputTooLongError,
   isAbortError,
   ModelNotDownloadedError,
   ProviderUnavailableError,
   type EmbeddingProvider,
   type InitProgress,
 } from "../embedding/EmbeddingProvider";
-import { fitChunks } from "../embedding/inputLimit";
+import { fitChunks, halveChunk } from "../embedding/inputLimit";
 import { ModelStore, formatBytes } from "../embedding/modelStore";
 import { OllamaProvider } from "../embedding/OllamaProvider";
 import { OpenAICompatibleProvider } from "../embedding/OpenAICompatibleProvider";
@@ -71,6 +72,33 @@ const READ_RETRY_DELAYS = [1000, 4000, 16000];
 const LOCK_REFRESH_MS = 2 * 60 * 1000;
 /** Rough chunks/second used for time estimates before a real rate is measured. */
 const ESTIMATED_RATE: Record<string, number> = { transformers: 4, ollama: 15, "openai-compatible": 30 };
+
+interface Embedded {
+  chunks: ChunkOutput[];
+  vectors: Float32Array[];
+}
+
+/**
+ * Embed chunks; when the server reports an input over the model's context (the character
+ * estimate is only a guess for external APIs), find the chunk and halve it until it fits.
+ */
+async function embedSplittingOverlong(provider: EmbeddingProvider, chunks: ChunkOutput[]): Promise<Embedded> {
+  if (chunks.length === 0) return { chunks, vectors: [] };
+  try {
+    return { chunks, vectors: await provider.embedDocuments(chunks.map((c) => c.embedText)) };
+  } catch (e) {
+    if (!(e instanceof InputTooLongError)) throw e;
+  }
+  const mid = Math.ceil(chunks.length / 2);
+  const parts = chunks.length > 1 ? [chunks.slice(0, mid), chunks.slice(mid)] : halveChunk(chunks[0]).map((c) => [c]);
+  const out: Embedded = { chunks: [], vectors: [] };
+  for (const part of parts) {
+    const r = await embedSplittingOverlong(provider, part);
+    out.chunks.push(...r.chunks);
+    out.vectors.push(...r.vectors);
+  }
+  return out;
+}
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -241,8 +269,9 @@ export class Indexer {
     await this.start();
   }
 
-  private manifestBase(dimensions: number): Omit<IndexManifest, "slotCount" | "liveCount" | "updatedAt"> {
-    const s = this.settings;
+  /** The manifest of a new index built by the running provider with the current settings. */
+  private manifestBase(dimensions: number): IndexManifest {
+    const now = new Date().toISOString();
     return {
       formatVersion: 1,
       vaultName: this.app.vault.getName(),
@@ -251,8 +280,11 @@ export class Indexer {
       modelId: this.provider!.modelId,
       dimensions,
       chunkerVersion: CHUNKER_VERSION,
-      chunkerParams: { ...s.chunker },
-      createdAt: this.manifest?.createdAt ?? new Date().toISOString(),
+      chunkerParams: { ...this.settings.chunker },
+      createdAt: now,
+      updatedAt: now,
+      slotCount: 0,
+      liveCount: 0,
     };
   }
 
@@ -497,6 +529,7 @@ export class Indexer {
 
   async createIndex(): Promise<void> {
     if (!this.providerReady || !this.provider || this.readOnly) return;
+    if (!(await this.syncProvider())) return;
     const count = this.targetFiles().length;
     const ok = await this.deps.confirm({
       title: t("dialog.create.title"),
@@ -504,28 +537,7 @@ export class Indexer {
       confirmText: t("dialog.create.confirm"),
     });
     if (!ok) return;
-    await this.startFresh();
-  }
-
-  private async startFresh(): Promise<void> {
-    const provider = this.provider as EmbeddingProvider;
-    this.queue.clear();
-    this.store = new VectorStore(provider.dimensions);
-    this.manifest = null;
-    this.manifest = await this.storage.save(this.manifestBase(provider.dimensions), this.store);
-    const reasons = this.mismatchReasons(this.manifest);
-    if (reasons.length) {
-      this.setStatus({ kind: "needs-rebuild", reasons });
-      return;
-    }
-    this.setStatus({ kind: "ready" });
-    await this.reconcile();
-    void this.queue.whenIdle().then(() => {
-      if (this.store && !this.stopped) {
-        void this.save();
-        this.deps.notice(t("notice.indexDone", { count: this.store.files.size }));
-      }
-    });
+    await this.startFresh(false);
   }
 
   /** SPEC §8.7: back up, rebuild from scratch, drop the backup when done. */
@@ -535,6 +547,7 @@ export class Indexer {
       if (this.status.kind === "needs-model") await this.downloadModel();
       if (!this.providerReady) return;
     }
+    if (!(await this.syncProvider())) return;
     const count = this.targetFiles().length;
     const ok = await this.deps.confirm({
       title: t("dialog.rebuild.title"),
@@ -542,15 +555,71 @@ export class Indexer {
       confirmText: t("dialog.rebuild.confirm"),
     });
     if (!ok) return;
+    await this.startFresh(true);
+  }
+
+  /** Make sure the running provider is the one the settings name, so a new index matches them. */
+  private async syncProvider(): Promise<boolean> {
+    const p = this.provider;
+    if (p && this.providerReady && p.id === this.settings.provider && p.modelId === activeModelId(this.settings)) return true;
+    await this.initProvider();
+    return this.providerReady;
+  }
+
+  /**
+   * Replace the index with an empty one and index every target file. Nothing is touched on
+   * disk until the new manifest is known to match the settings; if writing fails, the
+   * previous index (still in memory) is written back.
+   */
+  private async startFresh(backup: boolean): Promise<void> {
+    const provider = this.provider as EmbeddingProvider;
+    const base = this.manifestBase(provider.dimensions);
+    const reasons = this.mismatchReasons(base);
+    if (reasons.length) {
+      // Settings changed while the confirmation was open: start over from the new settings.
+      this.deps.notice(t("notice.indexMismatch", { reason: reasons.map((r) => t(r)).join(", ") }), 10000);
+      await this.evaluateIndex();
+      return;
+    }
     this.setStatus({ kind: "loading" });
     this.queue.clear();
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;
     await this.saving;
-    await this.storage.backup();
-    await this.startFresh();
-    if (!this.active) return;
-    void this.queue.whenIdle().then(() => this.storage.deleteBackup().catch(() => undefined));
+    const store = new VectorStore(provider.dimensions);
+    try {
+      if (backup) await this.storage.backup();
+      this.manifest = await this.storage.save(base, store);
+      this.store = store;
+    } catch (e) {
+      await this.recoverFailedStart(e);
+      return;
+    }
+    this.setStatus({ kind: "ready" });
+    await this.reconcile();
+    void this.queue.whenIdle().then(() => {
+      if (this.store !== store || this.stopped) return;
+      void this.save();
+      this.deps.notice(t("notice.indexDone", { count: store.files.size }));
+      if (backup) void this.storage.deleteBackup().catch(() => undefined);
+    });
+  }
+
+  private async recoverFailedStart(e: unknown): Promise<void> {
+    const message = e instanceof Error ? e.message : String(e);
+    console.error("[semantic-vault-search] failed to start a new index", e);
+    this.deps.notice(t("notice.rebuildFailed", { error: message }), 10000);
+    if (this.store && this.manifest) {
+      // The previous index is intact in memory: write it over whatever the backup moved away.
+      try {
+        this.manifest = await this.storage.save(this.manifest, this.store);
+      } catch (e2) {
+        console.error("[semantic-vault-search] failed to restore the index", e2);
+        this.setStatus({ kind: "provider-error", error: (e2 as Error).message });
+        return;
+      }
+    }
+    await this.evaluateIndex();
   }
 
   retryFailed(): void {
@@ -666,7 +735,7 @@ export class Indexer {
           if (newIn) {
             store.renameFile(op.oldPath, op.path);
             // Persist invalidation even if the provider fails or the queue is interrupted.
-            if (retitle) store.putFileRecord({ ...store.files.get(op.path)!, status: "failed", hash: "" });
+            if (retitle) store.putFileRecord({ ...store.files.get(op.path)!, status: "failed", hash: "", error: "renamed; waiting to re-embed with the new title" });
           } else store.removeFile(op.oldPath);
           this.afterCommit();
         }
@@ -749,7 +818,7 @@ export class Indexer {
    * Embed a file's chunks. If it fails, check whether the provider itself works: if it does,
    * the file is marked failed; if not, throw so the queue blocks until resumed.
    */
-  private async embedWithHealthCheck(p: string, raw: ChunkOutput[]): Promise<{ chunks: ChunkOutput[]; vectors: Float32Array[] } | { error: string }> {
+  private async embedWithHealthCheck(p: string, raw: ChunkOutput[]): Promise<Embedded | { error: string }> {
     const provider = this.provider;
     if (!provider || !this.providerReady) throw new ProviderUnavailableError("provider not ready");
     const t0 = performance.now();
@@ -757,11 +826,10 @@ export class Indexer {
       const prefix = prefixesFor(provider.modelId).passage;
       const chunks = provider.fitDocuments ? await provider.fitDocuments(raw)
         : fitChunks(raw, (text) => cpCount(prefix + text) <= provider.maxInputChars);
-      const texts = chunks.map((c) => c.embedText);
-      const v = texts.length ? await provider.embedDocuments(texts) : [];
-      this.embedStats.chunks += texts.length;
+      const result = await embedSplittingOverlong(provider, chunks);
+      this.embedStats.chunks += result.chunks.length;
       this.embedStats.ms += performance.now() - t0;
-      return { chunks, vectors: v };
+      return result;
     } catch (e) {
       console.warn(`[semantic-vault-search] embedding failed for ${p}:`, e);
       try {

@@ -2,9 +2,12 @@
 
 import { requestUrl } from "obsidian";
 import {
+  InputTooLongError,
+  isInputTooLongResponse,
   normalizeVector,
   prefixesFor,
   ProviderUnavailableError,
+  QueryTooLongError,
   throwIfAborted,
   type EmbeddingProvider,
   type InitProgress,
@@ -52,7 +55,10 @@ export class OpenAICompatibleProvider implements EmbeddingProvider {
       throw new ProviderUnavailableError(`${this.baseUrl}: ${(e as Error).message}`);
     }
     throwIfAborted(signal);
-    if (r.status >= 400) throw new ProviderUnavailableError(`HTTP ${r.status}: ${r.text?.slice(0, 300)}`);
+    if (r.status >= 400) {
+      const message = `HTTP ${r.status}: ${r.text?.slice(0, 300)}`;
+      throw isInputTooLongResponse(r.status, r.text) ? new InputTooLongError(message) : new ProviderUnavailableError(message);
+    }
     const data = (r.json as { data?: { index: number; embedding: number[] }[] }).data;
     if (!Array.isArray(data) || data.length !== input.length) throw new ProviderUnavailableError("unexpected response");
     return [...data].sort((a, b) => a.index - b.index).map((d) => normalizeVector(d.embedding));
@@ -69,7 +75,11 @@ export class OpenAICompatibleProvider implements EmbeddingProvider {
 
   async embedQuery(text: string, signal?: AbortSignal): Promise<Float32Array> {
     const { query } = prefixesFor(this.modelId);
-    return (await this.raw([query + text], signal))[0];
+    try {
+      return (await this.raw([query + text], signal))[0];
+    } catch (e) {
+      throw e instanceof InputTooLongError ? new QueryTooLongError() : e;
+    }
   }
 
   async dispose(): Promise<void> {

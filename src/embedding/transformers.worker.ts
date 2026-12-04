@@ -103,7 +103,10 @@ async function pump(): Promise<void> {
       }
       try {
         const t0 = performance.now();
-        if (task.priority === "high" && !task.texts.every(fits)) throw new Error("Query exceeds model token limit");
+        if (task.priority === "high" && !task.texts.every(fits)) {
+          post({ type: "error", id: task.id, message: "Query exceeds model token limit", queryTooLong: true });
+          continue;
+        }
         const out = await extractor(task.texts, { pooling: "mean", normalize: true });
         const dims = out.dims[out.dims.length - 1];
         const data = out.data as Float32Array;
