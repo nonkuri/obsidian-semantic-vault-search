@@ -45,7 +45,9 @@ GitHub のリポジトリで **Settings → Actions → General → Workflow per
    git push origin 0.1.0
    ```
 
-7. GitHub Actions の「Release Obsidian plugin」が、タグと `manifest.json`・`versions.json` の一致を確認し、テスト・ビルドのあと、`main.js`・`manifest.json`・`styles.css` を添付した**下書きリリース**を作る（ビルド来歴の attestation 付き）。
+7. GitHub Actions の「Release Obsidian plugin」が、タグと `manifest.json`・`versions.json` の一致を確認し、lint・テスト・ビルドのあと、`main.js`・`manifest.json`・`styles.css` を添付した**下書きリリース**を作る（ビルド来歴の attestation 付き）。
+   - 依存の `onnxruntime-node`（プラグインには含まれない）がインストール時に CUDA 用バイナリを取りに行って失敗するため、ワークフローでは `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` を指定している。
+   - attestation はリポジトリが private の間は実行しない設定にしている。
 8. GitHub の Releases で下書きを開き、リリースノートを書いて **Publish release** を押す。
 
 タグ名・リリースのタグは `manifest.json` の `version` と完全に一致している必要がある（Obsidian はこのタグのリリースからファイルを取得する）。`minAppVersion` を上げた場合、古い Obsidian の利用者には `versions.json` をもとに対応する旧バージョンが配布される。
@@ -76,7 +78,7 @@ GitHub のリポジトリで **Settings → Actions → General → Workflow per
 - [x] サンプルプラグインのコード・名前（`MyPlugin` など）が残っていない
 - [ ] GitHub リポジトリを public にする（2026-12-05 時点では private。審査はソースを GitHub で読むため必須）
 - [x] Issues が有効になっている
-- [ ] `0.1.0` のリリースが公開されている
+- [x] `0.1.0` のリリースが公開されている（2026-12-05）
 
 ### manifest.json
 
