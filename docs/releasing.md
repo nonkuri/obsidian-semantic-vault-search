@@ -76,7 +76,7 @@ GitHub のリポジトリで **Settings → Actions → General → Workflow per
 - [x] リリース用ワークフロー（`.github/workflows/release.yml`）がある
 - [x] `main.js` はリポジトリに含めず、リリースに添付する（`.gitignore` 済み）
 - [x] サンプルプラグインのコード・名前（`MyPlugin` など）が残っていない
-- [ ] GitHub リポジトリを public にする（2026-12-05 時点では private。審査はソースを GitHub で読むため必須）
+- [x] GitHub リポジトリが public になっている（審査はソースを GitHub で読むため必須）
 - [x] Issues が有効になっている
 - [x] `0.1.0` のリリースが公開されている（2026-12-05）
 
