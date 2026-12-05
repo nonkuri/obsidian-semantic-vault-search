@@ -1,6 +1,6 @@
 {
   "name": "semantic-vault-search",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Search notes by meaning with a local embedding model. Choose the folders to index and search from a checkbox tree. The index is stored on each device outside the vault, so sync never touches it.",
   "main": "main.js",
   "private": true,
