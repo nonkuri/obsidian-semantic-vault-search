@@ -100,6 +100,10 @@ const ja: Messages = {
   "statusModal.rebuild": "インデックスを再構築",
   "statusModal.update": "インデックスを更新",
   "statusModal.openFolder": "フォルダを開く",
+  "statusModal.saved": "他のモデル用に保存したインデックス（{count}）",
+  "statusModal.savedDesc": "モデルを戻したときに、変更されたノートだけを更新するために保存しています。",
+  "statusModal.noSaved": "ありません。",
+  "statusModal.savedItem": "{chunks} チャンク・{size}・最終更新 {date}",
 
   "notice.indexReadOnly": "Semantic Vault Search: インデックスは別の Obsidian プロセスがロック中です。読み取り専用で起動しました。",
   "notice.indexCorrupt": "Semantic Vault Search: インデックスが破損していたため退避しました。再構築してください。",
@@ -115,6 +119,8 @@ const ja: Messages = {
   "notice.notIndexedYet": "このノートはまだインデックスされていません。",
   "notice.downloadFailed": "モデルのダウンロードに失敗しました: {error}",
   "notice.indexRootRejected": "この場所は使用できません: {reason}",
+  "notice.savedIndexRestored": "Semantic Vault Search: 保存していた {model} のインデックスに切り替えました。その後に変更されたノートだけを更新します。",
+  "notice.savedIndexFailed": "Semantic Vault Search: このモデル用に保存していたインデックスに切り替えられませんでした（{error}）。",
   "notice.rebuildFailed": "Semantic Vault Search: インデックスを作成できませんでした（{error}）。既存のインデックスはそのまま残しています。",
   "error.queryTooLong": "検索テキストがモデルの上限を超えています。短くしてもう一度検索してください。",
   "notice.renameNoReembed": "{from} → {to} を再埋め込みなしでリネームしました。",
@@ -125,6 +131,9 @@ const ja: Messages = {
   "dialog.rebuild.title": "インデックスを再構築",
   "dialog.rebuild.body": "インデックス全体を最初から作り直します。対象の {count} ノートをすべて読み込み直すため、Google Drive 上では時間がかかる場合があります。",
   "dialog.rebuild.confirm": "再構築",
+  "dialog.deleteSaved.title": "保存したインデックスを削除",
+  "dialog.deleteSaved.body": "{model} 用に保存したインデックスを削除します。このモデルに戻すときは、全件の再構築が必要になります。",
+  "dialog.deleteSaved.confirm": "削除",
   "dialog.addScope.title": "インデックスにノートを追加",
   "dialog.addScope.body": "{count} 件のノートをインデックスに追加します（推定 {minutes} 分）。",
   "dialog.addScope.confirm": "追加",
@@ -207,6 +216,7 @@ const ja: Messages = {
   "reason.model": "モデル",
   "reason.dimensions": "次元数",
   "reason.chunker": "チャンク設定",
+  "reason.modelChanged": "モデルの出力の変化",
 };
 
 export default ja;

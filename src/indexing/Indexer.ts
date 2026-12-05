@@ -24,7 +24,7 @@ import { compileMatcher, type ScopeRules } from "../scope/ScopeRules";
 import { search as searchStore, noteVector, type SearchHit, type SearchOptions } from "../search/SearchEngine";
 import { activeModelId, type PluginSettings } from "../settings/settings";
 import type { LocalSettingsStore } from "../settings/localSettings";
-import { findIndexesForVaultName, IndexStorage, type IndexManifest } from "../store/IndexStorage";
+import { findIndexesForVaultName, IndexStorage, SAVED_DIR, savedIndexKey, type IndexManifest } from "../store/IndexStorage";
 import { defaultIndexRoot, vaultKey } from "../store/paths";
 import { CorruptIndexError, VectorStore } from "../store/VectorStore";
 import { CHUNKER_VERSION, cpCount, chunkMarkdown, previewOf, type ChunkOutput } from "./Chunker";
@@ -72,6 +72,27 @@ const READ_RETRY_DELAYS = [1000, 4000, 16000];
 const LOCK_REFRESH_MS = 2 * 60 * 1000;
 /** Rough chunks/second used for time estimates before a real rate is measured. */
 const ESTIMATED_RATE: Record<string, number> = { transformers: 4, ollama: 15, "openai-compatible": 30 };
+/** Indexes kept for models that are not in use (SPEC §4.6). */
+const MAX_SAVED_INDEXES = 3;
+/** Fixed text whose embedding tells whether the model behind a name changed (SPEC §4.3). */
+const PROBE_TEXT = "Semantic Vault Search model check. 埋め込みモデルの照合用テキスト。";
+const PROBE_DIMS = 64;
+const PROBE_MIN_COSINE = 0.98;
+
+function cosine(a: number[], b: number[]): number {
+  if (a.length !== b.length || a.length === 0) return 0;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  return na > 0 && nb > 0 ? dot / Math.sqrt(na * nb) : 0;
+}
+
+const keyOf = (m: { provider: string; modelId: string }) => savedIndexKey(m.provider, m.modelId);
 
 interface Embedded {
   chunks: ChunkOutput[];
@@ -154,6 +175,9 @@ export class Indexer {
   private ollamaNoticeShown = false;
   private embedStats = { chunks: 0, ms: 0 };
   private downloadAbort: AbortController | null = null;
+  /** The index whose model check passed with this provider instance. */
+  private verified: { provider: EmbeddingProvider; createdAt: string } | null = null;
+  private switching: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: IndexerDeps) {
     const s = deps.getSettings();
@@ -240,7 +264,10 @@ export class Indexer {
     else this.lockTimer = window.setInterval(() => void this.storage.refreshLock().catch(() => undefined), LOCK_REFRESH_MS);
     if (this.deps.local.get().indexingPaused) this.queue.pause();
 
-    if (!this.readOnly) await this.maybeAdoptPreviousIndex();
+    if (!this.readOnly) {
+      await this.storage.recoverSwap().catch((e) => console.warn("[semantic-vault-search] could not finish an interrupted index switch", e));
+      await this.maybeAdoptPreviousIndex();
+    }
     await this.loadIndex();
     await this.initProvider();
   }
@@ -356,6 +383,10 @@ export class Indexer {
     for (const f of ["vectors.f32", "chunks.json", "files.json", "manifest.json"]) {
       await fs.copyFile(path.join(from, f), this.storage.file(f));
     }
+    // Indexes kept for other models come along; a half-finished switch there does not.
+    await fs
+      .cp(path.join(from, SAVED_DIR), this.storage.savedRoot(), { recursive: true, filter: (src) => !path.basename(src).startsWith(".") })
+      .catch(() => undefined);
     this.deps.local.update({ adoptedFromKey: latest.key });
     // Keep the old directory: it may still be used if the old path comes back.
   }
@@ -411,6 +442,7 @@ export class Indexer {
 
   /** Decide the status once the provider is ready, then start incremental indexing. */
   async evaluateIndex(): Promise<void> {
+    if (!this.readOnly && this.providerReady) await this.switchToSavedIndex();
     if (!this.manifest) {
       // A previous run may have been interrupted before the first save.
       this.store = null;
@@ -429,6 +461,10 @@ export class Indexer {
         return;
       }
     }
+    if (!(await this.verifyModel())) {
+      this.setStatus({ kind: "needs-rebuild", reasons: ["reason.modelChanged"] });
+      return;
+    }
     this.setStatus({ kind: "ready" });
     if (!this.readOnly) {
       const store = this.store;
@@ -437,6 +473,93 @@ export class Indexer {
         void this.finishIndex(store, "resume");
       }
     }
+  }
+
+  // ---- indexes kept for other models (SPEC §8.8) --------------------------------------
+
+  /**
+   * When the settings name a model other than the active index's and an index kept for that
+   * model still matches the settings, put the active index aside and bring that one back.
+   * The start-up scan then updates only the notes changed since it was last used.
+   */
+  private switchToSavedIndex(): Promise<void> {
+    // One switch at a time: two evaluations in a row must not both move the same files.
+    const run = this.switching.then(() => this.switchToSavedIndexNow());
+    this.switching = run.catch(() => undefined);
+    return run;
+  }
+
+  private async switchToSavedIndexNow(): Promise<void> {
+    const provider = this.provider;
+    if (!provider || provider.id !== this.settings.provider || provider.modelId !== activeModelId(this.settings)) return;
+    const key = savedIndexKey(provider.id, provider.modelId);
+    if (this.manifest ? keyOf(this.manifest) === key : await this.storage.hasIndex()) return; // never overwrite an index that did not load
+    const saved = await this.storage.readSavedManifest(key);
+    if (!saved || this.mismatchReasons(saved).length > 0) return;
+    // Write pending changes of the index being put aside; queued work is found again by the scan.
+    this.queue.clear();
+    if (this.saveTimer) await this.save();
+    await this.saving;
+    try {
+      if (this.manifest && (await this.storage.hasIndex())) await this.storage.stash(keyOf(this.manifest));
+      await this.storage.restore(key);
+    } catch (e) {
+      console.error("[semantic-vault-search] failed to switch to a saved index", e);
+      this.deps.notice(t("notice.savedIndexFailed", { error: (e as Error).message }), 10000);
+      await this.storage.recoverSwap().catch(() => undefined);
+    }
+    await this.loadIndex();
+    await this.storage.pruneSaved(MAX_SAVED_INDEXES).catch((e) => console.warn("[semantic-vault-search] could not prune saved indexes", e));
+    if (this.manifest && keyOf(this.manifest) === key) this.deps.notice(t("notice.savedIndexRestored", { model: provider.modelId }), 10000);
+  }
+
+  private async computeProbe(provider: EmbeddingProvider): Promise<number[]> {
+    const v = await provider.embedQuery(PROBE_TEXT);
+    return Array.from(v.subarray(0, PROBE_DIMS), (x) => Math.round(x * 1e6) / 1e6);
+  }
+
+  /**
+   * SPEC §4.3: compare the model's output for a fixed text with the one recorded when the
+   * index was created, so a model replaced under the same name is noticed. An index from
+   * before this check records it now. A provider error does not block the index.
+   */
+  private async verifyModel(): Promise<boolean> {
+    const m = this.manifest;
+    const provider = this.provider;
+    if (!m || !provider || !this.providerReady) return true;
+    if (this.verified?.provider === provider && this.verified.createdAt === m.createdAt) return true;
+    let probe: number[];
+    try {
+      probe = await this.computeProbe(provider);
+    } catch (e) {
+      console.warn("[semantic-vault-search] model check failed:", e);
+      return true;
+    }
+    if (this.manifest !== m || this.provider !== provider) return true;
+    if (m.probe) {
+      if (cosine(m.probe, probe) < PROBE_MIN_COSINE) return false;
+    } else if (!this.readOnly) {
+      m.probe = probe;
+      this.scheduleSave();
+    }
+    this.verified = { provider, createdAt: m.createdAt };
+    return true;
+  }
+
+  savedIndexes() {
+    return this.storage.listSaved();
+  }
+
+  async deleteSavedIndex(key: string, modelId: string): Promise<boolean> {
+    if (this.readOnly) return false;
+    const ok = await this.deps.confirm({
+      title: t("dialog.deleteSaved.title"),
+      body: t("dialog.deleteSaved.body", { model: modelId }),
+      confirmText: t("dialog.deleteSaved.confirm"),
+    });
+    if (!ok) return false;
+    await this.storage.deleteSaved(key);
+    return true;
   }
 
   // ---- model download -----------------------------------------------------------------
@@ -596,11 +719,20 @@ export class Indexer {
     if (this.saveTimer) window.clearTimeout(this.saveTimer);
     this.saveTimer = null;
     await this.saving;
+    const probe = await this.computeProbe(provider).catch(() => undefined);
+    if (probe) base.probe = probe;
     const store = new VectorStore(provider.dimensions);
+    const old = this.manifest;
     try {
-      if (backup) await this.storage.backup();
+      // SPEC §8.7/§8.8: an index of another model is kept for later; one of this model is replaced.
+      if (old && keyOf(old) !== keyOf(base) && (await this.storage.hasIndex())) {
+        await this.storage.stash(keyOf(old));
+        await this.storage.pruneSaved(MAX_SAVED_INDEXES).catch((e) => console.warn("[semantic-vault-search] could not prune saved indexes", e));
+      } else if (backup) await this.storage.backup();
+      await this.storage.deleteSaved(keyOf(base));
       this.manifest = await this.storage.save(base, store);
       this.store = store;
+      if (probe) this.verified = { provider, createdAt: base.createdAt };
     } catch (e) {
       await this.recoverFailedStart(e);
       return;
@@ -636,6 +768,9 @@ export class Indexer {
       // The previous index is intact in memory: write it over whatever the backup moved away.
       try {
         this.manifest = await this.storage.save(this.manifest, this.store);
+        // Drop the copy put aside (whole or half-made): this index is the active one again.
+        await this.storage.recoverSwap().catch(() => undefined);
+        await this.storage.deleteSaved(keyOf(this.manifest)).catch(() => undefined);
       } catch (e2) {
         console.error("[semantic-vault-search] failed to restore the index", e2);
         this.setStatus({ kind: "provider-error", error: (e2 as Error).message });
@@ -814,8 +949,10 @@ export class Indexer {
         return;
       }
       case "embed": {
+        const provider = this.provider;
         const result = await this.embedWithHealthCheck(p, prep.chunks);
-        if (this.store !== store) return;
+        // The model may have been switched meanwhile: its vectors do not belong in this store.
+        if (this.store !== store || this.provider !== provider) return;
         if (prep.size > this.settings.maxFileSizeKB * 1024) {
           this.queue.pushMany([{ kind: "upsert", path: p }]);
           return;

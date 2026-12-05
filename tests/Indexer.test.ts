@@ -196,6 +196,74 @@ it("does not touch the index when the settings stop matching during the confirma
   expect((await ix.storage.load())!.store.files.get("old.md")).toMatchObject({ status: "indexed" });
 });
 
+it("keeps the index of the previous model and reuses it when switching back", async () => {
+  const { s, file, scan, embedDocuments, notice } = await setup();
+  await scan();
+  await ix.save();
+  const first = ix.provider!;
+  const original = s.transformersModelId;
+  const use = (modelId: string) => {
+    s.transformersModelId = modelId;
+    ix.provider = { ...first, modelId };
+  };
+  const settle = async () => {
+    await ix.queue.whenIdle();
+    await ix["saving"];
+  };
+
+  use("other");
+  await ix.evaluateIndex();
+  expect(ix.status).toEqual({ kind: "needs-rebuild", reasons: ["reason.model"] });
+  await ix.rebuild();
+  await settle();
+  expect(ix.manifest!.modelId).toBe("other");
+  expect(embedDocuments).toHaveBeenCalledTimes(2);
+  expect((await ix.storage.listSaved()).map((x) => x.manifest.modelId)).toEqual([original]);
+
+  file.stat.mtime = 2; // touched, same text: no new embedding
+  use(original);
+  await ix.evaluateIndex();
+  await settle();
+  expect(ix.status.kind).toBe("ready");
+  expect(ix.manifest!.modelId).toBe(original);
+  expect(ix.store!.files.get("old.md")).toMatchObject({ status: "indexed", mtime: 2 });
+  expect(embedDocuments).toHaveBeenCalledTimes(2);
+  expect(notice).toHaveBeenCalledWith(t("notice.savedIndexRestored", { model: original }), 10000);
+  expect((await ix.storage.listSaved()).map((x) => x.manifest.modelId)).toEqual(["other"]);
+  const loaded = (await ix.storage.load())!;
+  expect(loaded.manifest).toMatchObject({ formatVersion: 1, modelId: original }); // still readable by 0.1.0
+});
+
+it("keeps the previous model's index active when the new one cannot be written", async () => {
+  const { s, scan, notice } = await setup();
+  await scan();
+  await ix.save();
+  const save = ix.storage.save.bind(ix.storage);
+  vi.spyOn(ix.storage, "save").mockImplementation(async (base, store) => {
+    if (base.modelId === "other") throw new Error("ENOSPC");
+    return save(base, store);
+  });
+  s.transformersModelId = "other";
+  ix.provider = { ...ix.provider!, modelId: "other" };
+  await ix.rebuild();
+  expect(notice).toHaveBeenCalledWith(expect.stringContaining("ENOSPC"), 10000);
+  expect((await ix.storage.load())!.store.files.get("old.md")).toMatchObject({ status: "indexed" });
+  expect(await ix.storage.listSaved()).toEqual([]);
+});
+
+it("asks for a rebuild when the model behind the same name changed", async () => {
+  const { scan } = await setup();
+  await scan();
+  delete ix.manifest!.probe; // an index from 0.1.0
+  await ix.evaluateIndex();
+  expect(ix.status.kind).toBe("ready");
+  await ix.save();
+  expect((await ix.storage.load())!.manifest.probe).toEqual([1]);
+  ix.provider = { ...ix.provider!, embedQuery: async () => new Float32Array([-1]) };
+  await ix.evaluateIndex();
+  expect(ix.status).toEqual({ kind: "needs-rebuild", reasons: ["reason.modelChanged"] });
+});
+
 it("stores a separate vector and preview for each refitted chunk", async () => {
   const { scan, embedDocuments } = await setup();
   ix.provider!.fitDocuments = async ([chunk]) => ["first", "last"].map((text, i) =>

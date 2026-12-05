@@ -1,8 +1,8 @@
-import { mkdtemp, rm, truncate, writeFile } from "fs/promises";
+import { mkdir, mkdtemp, readdir, rename, rm, truncate, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { IndexStorage, type IndexManifest } from "../src/store/IndexStorage";
+import { IndexStorage, savedIndexKey, type IndexManifest } from "../src/store/IndexStorage";
 import { CorruptIndexError, l2normalize, VectorStore, type NewChunk } from "../src/store/VectorStore";
 import { search } from "../src/search/SearchEngine";
 
@@ -135,6 +135,56 @@ describe("IndexStorage", () => {
     await expect(st.load()).rejects.toBeInstanceOf(CorruptIndexError);
     await st.quarantine();
     expect(await st.hasIndex()).toBe(false);
+  });
+
+  it("puts an index aside and brings it back with an unfinished rebuild's backup", async () => {
+    const st = new IndexStorage(dir);
+    const s = new VectorStore(DIM);
+    fill(s, 3, 2);
+    const m = await st.save(manifestBase(), s);
+    await writeFile(join(dir, "manifest.json.bak"), "{}");
+    const key = savedIndexKey(m.provider, m.modelId);
+    await st.stash(key);
+    expect(await st.hasIndex()).toBe(false); // version 0.1.0 sees no index here
+    expect(await st.hasBackup()).toBe(false);
+    expect((await st.listSaved()).map((x) => x.key)).toEqual([key]);
+    await st.restore(key);
+    expect((await st.load())!.manifest).toEqual(m);
+    expect(await st.hasBackup()).toBe(true);
+    expect(await st.listSaved()).toEqual([]);
+    expect(await readdir(st.savedRoot())).toEqual([]);
+  });
+
+  it("finishes a switch interrupted mid-way", async () => {
+    const st = new IndexStorage(dir);
+    const s = new VectorStore(DIM);
+    fill(s, 3, 2);
+    const m = await st.save(manifestBase(), s);
+    const tmp = join(st.savedRoot(), ".k.incoming");
+    await mkdir(tmp, { recursive: true });
+    await rename(join(dir, "manifest.json"), join(tmp, "manifest.json")); // the stash stopped here
+    await st.recoverSwap();
+    expect(await st.hasIndex()).toBe(false);
+    expect((await st.listSaved()).map((x) => x.key)).toEqual(["k"]);
+    const out = join(st.savedRoot(), ".k.outgoing");
+    await rename(join(st.savedRoot(), "k"), out);
+    await rename(join(out, "vectors.f32"), join(dir, "vectors.f32")); // the restore stopped here
+    await st.recoverSwap();
+    expect((await st.load())!.manifest).toEqual(m);
+    await mkdir(join(st.savedRoot(), ".j.incoming"));
+    await st.recoverSwap(); // nothing had moved yet
+    expect(await readdir(st.savedRoot())).toEqual([]);
+  });
+
+  it("keeps the most recently used saved indexes", async () => {
+    const st = new IndexStorage(dir);
+    for (const [i, model] of ["a", "b", "c"].entries()) {
+      await st.save({ ...manifestBase(), modelId: model }, new VectorStore(DIM));
+      await new Promise((r) => setTimeout(r, 5 + i));
+      await st.stash(model);
+    }
+    await st.pruneSaved(2);
+    expect((await st.listSaved()).map((x) => x.key)).toEqual(["c", "b"]);
   });
 
   it("lock: blocks when another live process holds a fresh lock", async () => {

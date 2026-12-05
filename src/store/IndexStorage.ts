@@ -1,5 +1,6 @@
 // Index persistence in a device-local directory (SPEC §4.3–§4.5). Uses Node fs only.
 
+import { createHash } from "crypto";
 import { promises as fs } from "fs";
 import * as path from "path";
 import { CorruptIndexError, VectorStore, type ChunkRecord, type FileRecord } from "./VectorStore";
@@ -17,10 +18,32 @@ export interface IndexManifest {
   updatedAt: string;
   slotCount: number;
   liveCount: number;
+  /**
+   * The model's output for a fixed text when the index was created (first components only).
+   * Optional, so version 0.1.0 still reads the manifest (SPEC §4.3).
+   */
+  probe?: number[];
 }
 
 export const INDEX_FILES = ["manifest.json", "files.json", "chunks.json", "vectors.f32"] as const;
 const LOCK_FILE = "lock";
+/** Indexes kept for models that are not in use (SPEC §4.6). Version 0.1.0 ignores it. */
+export const SAVED_DIR = "saved";
+const INCOMING = ".incoming";
+const OUTGOING = ".outgoing";
+/** Files that move with an index besides manifest.json, including an unfinished rebuild's backup. */
+const MOVED_FILES = [...INDEX_FILES.filter((f) => f !== "manifest.json"), ...INDEX_FILES.map((f) => `${f}.bak`)];
+
+/** Directory name under saved/ for the index of one provider and model. */
+export function savedIndexKey(provider: string, modelId: string): string {
+  return `${provider}-${createHash("sha256").update(`${provider}\n${modelId}`, "utf8").digest("hex").slice(0, 16)}`;
+}
+
+export interface SavedIndex {
+  key: string;
+  manifest: IndexManifest;
+  bytes: number;
+}
 export const LOCK_TTL_MS = 10 * 60 * 1000;
 
 async function exists(p: string): Promise<boolean> {
@@ -45,6 +68,16 @@ async function renameWithRetry(from: string, to: string): Promise<void> {
     }
   }
   throw last;
+}
+
+/** Move the named files that exist from one directory to another, replacing the targets. */
+async function moveFiles(from: string, to: string, names: readonly string[]): Promise<void> {
+  for (const name of names) {
+    const src = path.join(from, name);
+    if (!(await exists(src))) continue;
+    await fs.rm(path.join(to, name), { force: true });
+    await renameWithRetry(src, path.join(to, name));
+  }
 }
 
 /** Write to a temporary file in the same directory, then rename over the target. */
@@ -174,6 +207,111 @@ export class IndexStorage {
 
   async hasBackup(): Promise<boolean> {
     return exists(this.file("manifest.json.bak"));
+  }
+
+  // ---- indexes kept for other models (SPEC §4.6) --------------------------------------
+
+  savedRoot(): string {
+    return path.join(this.dir, SAVED_DIR);
+  }
+
+  private savedPath(key: string): string {
+    return path.join(this.savedRoot(), key);
+  }
+
+  async readSavedManifest(key: string): Promise<IndexManifest | null> {
+    try {
+      return JSON.parse(await fs.readFile(path.join(this.savedPath(key), "manifest.json"), "utf8")) as IndexManifest;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Move the active index (with the backup of an unfinished rebuild) to saved/<key>, replacing
+   * what was kept there. manifest.json moves first, so the active slot stops looking like an
+   * index before anything else changes.
+   */
+  async stash(key: string): Promise<void> {
+    const tmp = path.join(this.savedRoot(), `.${key}${INCOMING}`);
+    await fs.rm(tmp, { recursive: true, force: true });
+    await fs.mkdir(tmp, { recursive: true });
+    await moveFiles(this.dir, tmp, ["manifest.json", ...MOVED_FILES]);
+    await this.finishStash(tmp, key);
+  }
+
+  private async finishStash(tmp: string, key: string): Promise<void> {
+    await fs.rm(this.savedPath(key), { recursive: true, force: true });
+    await renameWithRetry(tmp, this.savedPath(key));
+  }
+
+  /** Move saved/<key> into the active slot. manifest.json moves last, once the rest is in place. */
+  async restore(key: string): Promise<void> {
+    const out = path.join(this.savedRoot(), `.${key}${OUTGOING}`);
+    await fs.rm(out, { recursive: true, force: true });
+    await renameWithRetry(this.savedPath(key), out);
+    await this.finishRestore(out);
+  }
+
+  private async finishRestore(out: string): Promise<void> {
+    await moveFiles(out, this.dir, [...MOVED_FILES, "manifest.json"]);
+    await fs.rm(out, { recursive: true, force: true });
+  }
+
+  /** Complete or undo a stash or restore that was interrupted (e.g. Obsidian quit mid-way). */
+  async recoverSwap(): Promise<void> {
+    let names: string[];
+    try {
+      names = await fs.readdir(this.savedRoot());
+    } catch {
+      return;
+    }
+    // A swap stashes before it restores, so finish the stash first.
+    for (const n of names.filter((x) => x.startsWith(".") && x.endsWith(INCOMING))) {
+      const tmp = path.join(this.savedRoot(), n);
+      if (!(await this.hasIndex()) && (await exists(path.join(tmp, "manifest.json")))) {
+        await moveFiles(this.dir, tmp, MOVED_FILES);
+        await this.finishStash(tmp, n.slice(1, -INCOMING.length));
+      } else {
+        // Nothing was moved yet, or the active index was written back after a failure.
+        await fs.rm(tmp, { recursive: true, force: true });
+      }
+    }
+    for (const n of names.filter((x) => x.startsWith(".") && x.endsWith(OUTGOING))) {
+      const out = path.join(this.savedRoot(), n);
+      if (await this.hasIndex()) await fs.rm(out, { recursive: true, force: true });
+      else await this.finishRestore(out);
+    }
+  }
+
+  async listSaved(): Promise<SavedIndex[]> {
+    let names: string[];
+    try {
+      names = await fs.readdir(this.savedRoot());
+    } catch {
+      return [];
+    }
+    const out: SavedIndex[] = [];
+    for (const key of names) {
+      if (key.startsWith(".")) continue;
+      const manifest = await this.readSavedManifest(key);
+      if (!manifest) continue;
+      let bytes = 0;
+      for (const f of await fs.readdir(this.savedPath(key)).catch(() => [] as string[])) {
+        bytes += await fs.stat(path.join(this.savedPath(key), f)).then((s) => s.size, () => 0);
+      }
+      out.push({ key, manifest, bytes });
+    }
+    return out.sort((a, b) => b.manifest.updatedAt.localeCompare(a.manifest.updatedAt));
+  }
+
+  async deleteSaved(key: string): Promise<void> {
+    await fs.rm(this.savedPath(key), { recursive: true, force: true });
+  }
+
+  /** Keep the `max` most recently updated saved indexes. */
+  async pruneSaved(max: number): Promise<void> {
+    for (const s of (await this.listSaved()).slice(max)) await this.deleteSaved(s.key);
   }
 
   /** Remove all index files (keeps the directory and the lock). */

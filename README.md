@@ -151,6 +151,8 @@ With the built-in provider, nothing leaves your computer after the download. The
 
 - **Each device builds its own index.** Indexes are never shared or synced, so every computer must download the model and index the vault once.
 - **Changing the provider, the model or the chunk settings makes the index invalid.** The plugin does not rebuild it automatically, because a rebuild reads every note again (which, with Google Drive streaming, downloads every note). Run **Rebuild index** when asked. Upgrading from an older chunker version also needs one manual rebuild.
+- **The index of the previous model is kept when you switch models.** When you switch back, the plugin uses it again and re-embeds only the notes that changed in the meantime, provided the chunk settings are the same. Up to 3 such indexes are kept, each about as large as the active one. **Show index status** lists them and can delete them. A kept index still holds the beginning of each indexed section, including notes deleted since then, until you switch back or delete it.
+- When an index is created, the plugin records the model's output for a fixed text. If the model behind the same name later answers differently (for example after `ollama pull` updated it, or the API endpoint changed), it asks for a rebuild.
 - Changing the **Index scope** adds or removes notes without a rebuild. Changing the **Search scope** never needs re-indexing.
 - If a section is too long for the model, it is split further. If a piece still cannot be split, the file is marked as failed and listed in **Show index status**.
 - If the same vault is open in two Obsidian windows, only the first one indexes; the other can search but does not update the index.
@@ -172,7 +174,7 @@ With the built-in provider, nothing leaves your computer after the download. The
 
 ## Troubleshooting
 
-- **"Index settings have changed. Rebuild the index to search."**: you changed the provider, the model or the chunk settings. Run **Rebuild index**.
+- **"Index settings have changed. Rebuild the index to search."**: you changed the provider, the model or the chunk settings, or the model now gives different output ("model output changed"). Run **Rebuild index**.
 - **Ollama cannot be reached**: make sure Ollama is running, that the model has been pulled (`ollama pull <model>`), and that the URL in the settings is correct. Use **Test connection**.
 - **Some files failed**: open **Show index status** to see the reason and retry. Failed files are also retried on the next incremental scan.
 - **Download failed**: check your connection to `huggingface.co` and `cdn.jsdelivr.net` (a proxy or firewall may block them), then select **Download model** again.

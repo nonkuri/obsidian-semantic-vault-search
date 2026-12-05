@@ -105,6 +105,10 @@ const en = {
   "statusModal.rebuild": "Rebuild index",
   "statusModal.update": "Update index",
   "statusModal.openFolder": "Open folder",
+  "statusModal.saved": "Indexes kept for other models ({count})",
+  "statusModal.savedDesc": "Kept so switching back to the model only updates changed notes.",
+  "statusModal.noSaved": "None.",
+  "statusModal.savedItem": "{chunks} chunks · {size} · last updated {date}",
 
   // notices / dialogs
   "notice.indexReadOnly": "Semantic Vault Search: the index is locked by another Obsidian process. Running read-only.",
@@ -121,6 +125,8 @@ const en = {
   "notice.notIndexedYet": "This note is not indexed yet.",
   "notice.downloadFailed": "Model download failed: {error}",
   "notice.indexRootRejected": "This location cannot be used: {reason}",
+  "notice.savedIndexRestored": "Semantic Vault Search: switched back to the index kept for {model}. Only notes changed since then will be updated.",
+  "notice.savedIndexFailed": "Semantic Vault Search: could not switch to the index kept for this model ({error}).",
   "notice.rebuildFailed": "Semantic Vault Search: could not create the index ({error}). Any existing index was kept.",
   "error.queryTooLong": "The search text is longer than the model accepts. Shorten it and try again.",
   "notice.renameNoReembed": "Renamed {from} → {to} without re-embedding.",
@@ -131,6 +137,9 @@ const en = {
   "dialog.rebuild.title": "Rebuild index",
   "dialog.rebuild.body": "The whole index will be rebuilt from scratch. All {count} notes in scope will be read again, which may take a while on Google Drive.",
   "dialog.rebuild.confirm": "Rebuild",
+  "dialog.deleteSaved.title": "Delete kept index",
+  "dialog.deleteSaved.body": "The index kept for {model} will be deleted. Switching back to this model will then need a full rebuild.",
+  "dialog.deleteSaved.confirm": "Delete",
   "dialog.addScope.title": "Add notes to the index",
   "dialog.addScope.body": "{count} notes will be added to the index (estimated {minutes} min).",
   "dialog.addScope.confirm": "Add",
@@ -215,6 +224,7 @@ const en = {
   "reason.model": "model",
   "reason.dimensions": "dimensions",
   "reason.chunker": "chunking",
+  "reason.modelChanged": "model output changed",
 };
 
 export default en;

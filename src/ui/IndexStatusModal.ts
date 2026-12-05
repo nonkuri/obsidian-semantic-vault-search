@@ -35,6 +35,7 @@ export class IndexStatusModal extends Modal {
   private async draw(): Promise<void> {
     const ix = this.plugin.indexer;
     const size = ix.storage ? await ix.storage.sizeBytes() : 0;
+    const saved = ix.storage ? await ix.savedIndexes().catch(() => []) : [];
     const el = this.contentEl;
     el.empty();
     el.addClass("svs-status-modal");
@@ -93,5 +94,25 @@ export class IndexStatusModal extends Modal {
       );
     }
     actions.addButton((b) => b.setButtonText(t("statusModal.openFolder")).onClick(() => this.plugin.openInFileManager(ix.storage?.dir ?? ix.indexRoot)));
+
+    // SPEC §8.8: indexes kept for other models.
+    el.createEl("h4", { text: t("statusModal.saved", { count: saved.length }) });
+    el.createEl("p", { cls: "svs-muted", text: saved.length > 0 ? t("statusModal.savedDesc") : t("statusModal.noSaved") });
+    for (const s of saved) {
+      const m = s.manifest;
+      const item = new Setting(el)
+        .setName(`${m.provider} / ${m.modelId}`)
+        .setDesc(t("statusModal.savedItem", { chunks: m.liveCount.toLocaleString(), size: formatBytes(s.bytes), date: new Date(m.updatedAt).toLocaleString() }));
+      if (!ix.readOnly) {
+        item.addButton((b) =>
+          b
+            .setButtonText(t("common.delete"))
+            .setDestructive()
+            .onClick(async () => {
+              if (await ix.deleteSavedIndex(s.key, m.modelId)) void this.draw();
+            }),
+        );
+      }
+    }
   }
 }
