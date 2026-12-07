@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rename, rm, truncate, writeFile } from "fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, truncate, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -174,6 +174,57 @@ describe("IndexStorage", () => {
     await mkdir(join(st.savedRoot(), ".j.incoming"));
     await st.recoverSwap(); // nothing had moved yet
     expect(await readdir(st.savedRoot())).toEqual([]);
+  });
+
+  it("an interrupted save leaves the previous index or the new one, never a mix", async () => {
+    const st = new IndexStorage(dir);
+    const s = new VectorStore(DIM);
+    fill(s, 3, 2);
+    const m1 = await st.save(manifestBase(), s);
+    const old = s.serialize();
+    fill(s, 6, 2); // more slots: an old manifest.json no longer matches the new vectors.f32
+    // The newer index, as a save would write it.
+    const other = await mkdtemp(join(tmpdir(), "svs-test-"));
+    const m2 = await new IndexStorage(other).save(manifestBase(), s);
+
+    // Stopped while still writing: the previous index stays.
+    await mkdir(join(dir, ".save-staging"));
+    await copyFile(join(other, "vectors.f32"), join(dir, ".save-staging", "vectors.f32"));
+    expect((await st.load())!.store.serialize()).toEqual(old);
+    await st.recoverSave();
+    expect(await readdir(dir)).not.toContain(".save-staging");
+    expect((await st.load())!.manifest).toEqual(m1);
+
+    // Stopped after vectors.f32 was moved into place: the save is finished.
+    await mkdir(join(dir, ".save-commit"));
+    for (const f of ["chunks.json", "files.json", "manifest.json"]) await copyFile(join(other, f), join(dir, ".save-commit", f));
+    await copyFile(join(other, "vectors.f32"), join(dir, "vectors.f32"));
+    expect((await st.load())!.manifest).toEqual(m2); // readable before recovery too
+    await st.recoverSave();
+    expect(await readdir(dir)).not.toContain(".save-commit");
+    const loaded = (await st.load())!;
+    expect(loaded.manifest).toEqual(m2);
+    expect(loaded.store.serialize()).toEqual(s.serialize());
+    await rm(other, { recursive: true, force: true });
+  });
+
+  it("a save, backup or stash completes an interrupted save first", async () => {
+    const st = new IndexStorage(dir);
+    const s = new VectorStore(DIM);
+    fill(s, 3, 2);
+    await st.save(manifestBase(), s);
+    await mkdir(join(dir, ".save-commit"));
+    await rename(join(dir, "manifest.json"), join(dir, ".save-commit", "manifest.json"));
+    expect(await st.hasIndex()).toBe(true);
+    await st.stash("k");
+    expect(await readdir(dir)).toEqual(["saved"]);
+    await st.restore("k");
+    fill(s, 5, 2);
+    const m = await st.save(manifestBase(), s);
+    await mkdir(join(dir, ".save-staging"));
+    await st.backup();
+    expect((await readdir(dir)).sort()).toEqual(["chunks.json.bak", "files.json.bak", "manifest.json.bak", "saved", "vectors.f32.bak"]);
+    expect(JSON.parse(await readFile(join(dir, "manifest.json.bak"), "utf8"))).toEqual(m);
   });
 
   it("keeps the most recently used saved indexes", async () => {

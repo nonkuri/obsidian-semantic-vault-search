@@ -33,6 +33,12 @@ const INCOMING = ".incoming";
 const OUTGOING = ".outgoing";
 /** Files that move with an index besides manifest.json, including an unfinished rebuild's backup. */
 const MOVED_FILES = [...INDEX_FILES.filter((f) => f !== "manifest.json"), ...INDEX_FILES.map((f) => `${f}.bak`)];
+/** The index files in the order a save puts them in place: manifest.json last. */
+const SAVE_ORDER = [...INDEX_FILES.filter((f) => f !== "manifest.json"), "manifest.json"] as const;
+/** A save writes all files here first; a half-written one is thrown away. */
+const SAVE_STAGING = ".save-staging";
+/** Renamed from SAVE_STAGING once every file is written; its files are then moved into place. */
+const SAVE_COMMIT = ".save-commit";
 
 /** Directory name under saved/ for the index of one provider and model. */
 export function savedIndexKey(provider: string, modelId: string): string {
@@ -109,16 +115,25 @@ export class IndexStorage {
   }
 
   async hasIndex(): Promise<boolean> {
-    return exists(this.file("manifest.json"));
+    return exists(await this.source("manifest.json"));
   }
 
   async readManifest(): Promise<IndexManifest | null> {
     if (!(await this.hasIndex())) return null;
     try {
-      return JSON.parse(await fs.readFile(this.file("manifest.json"), "utf8")) as IndexManifest;
+      return JSON.parse(await fs.readFile(await this.source("manifest.json"), "utf8")) as IndexManifest;
     } catch (e) {
       throw new CorruptIndexError(`manifest.json: ${(e as Error).message}`);
     }
+  }
+
+  /**
+   * Where a file of the index is read from: a committed save that was not fully moved into
+   * place still holds the newest copy of the files it has left.
+   */
+  async source(name: string): Promise<string> {
+    const committed = path.join(this.file(SAVE_COMMIT), name);
+    return (await exists(committed)) ? committed : this.file(name);
   }
 
   /** Load the index. Throws CorruptIndexError on any inconsistency. Returns null if absent. */
@@ -128,7 +143,7 @@ export class IndexStorage {
     if (manifest.formatVersion !== 1) throw new CorruptIndexError(`unsupported formatVersion ${String((manifest as { formatVersion: unknown }).formatVersion)}`);
     const readJson = async <T>(name: string): Promise<T> => {
       try {
-        return JSON.parse(await fs.readFile(this.file(name), "utf8")) as T;
+        return JSON.parse(await fs.readFile(await this.source(name), "utf8")) as T;
       } catch (e) {
         throw new CorruptIndexError(`${name}: ${(e as Error).message}`);
       }
@@ -137,7 +152,7 @@ export class IndexStorage {
     const chunks = await readJson<{ nextId: number; chunks: Record<string, ChunkRecord> }>("chunks.json");
     let buf: Buffer;
     try {
-      buf = await fs.readFile(this.file("vectors.f32"));
+      buf = await fs.readFile(await this.source("vectors.f32"));
     } catch (e) {
       throw new CorruptIndexError(`vectors.f32: ${(e as Error).message}`);
     }
@@ -158,9 +173,16 @@ export class IndexStorage {
     return { manifest, store };
   }
 
-  /** Persist the store. Compacts first if too many free slots (SPEC §4.4). */
+  /**
+   * Persist the store. Compacts first if too many free slots (SPEC §4.4).
+   * The four files must change together (a vectors.f32 that does not match manifest.json is a
+   * corrupt index), so they are written to a staging directory, which is renamed in one step
+   * to mark the save complete before the files are moved into place. If the process stops
+   * mid-way, recoverSave() either drops the unfinished save or finishes moving the complete one.
+   */
   async save(manifest: Omit<IndexManifest, "slotCount" | "liveCount" | "updatedAt">, store: VectorStore): Promise<IndexManifest> {
     await this.ensureDir();
+    await this.recoverSave();
     if (store.needsCompaction()) store.compact();
     const s = store.serialize();
     const full: IndexManifest = {
@@ -174,17 +196,38 @@ export class IndexStorage {
     const chunks = JSON.stringify(s.chunks);
     const files = JSON.stringify(s.files);
     const vecBytes = Buffer.from(s.vectors.buffer, s.vectors.byteOffset, s.vectors.byteLength);
-    await atomicWrite(this.file("vectors.f32"), vecBytes);
-    await atomicWrite(this.file("chunks.json"), chunks);
-    await atomicWrite(this.file("files.json"), files);
-    await atomicWrite(this.file("manifest.json"), JSON.stringify(full, null, 2));
+    const staging = this.file(SAVE_STAGING);
+    await fs.rm(staging, { recursive: true, force: true });
+    await fs.mkdir(staging);
+    await fs.writeFile(path.join(staging, "vectors.f32"), vecBytes);
+    await fs.writeFile(path.join(staging, "chunks.json"), chunks);
+    await fs.writeFile(path.join(staging, "files.json"), files);
+    await fs.writeFile(path.join(staging, "manifest.json"), JSON.stringify(full, null, 2));
+    await renameWithRetry(staging, this.file(SAVE_COMMIT));
+    await this.finishSave();
     return full;
+  }
+
+  private async finishSave(): Promise<void> {
+    const commit = this.file(SAVE_COMMIT);
+    await moveFiles(commit, this.dir, SAVE_ORDER);
+    await fs.rm(commit, { recursive: true, force: true });
+  }
+
+  /**
+   * Complete or drop a save that was interrupted (e.g. Obsidian quit while writing): a save
+   * whose files were all written is moved into place, one still being written is deleted.
+   */
+  async recoverSave(): Promise<void> {
+    if (await exists(this.file(SAVE_COMMIT))) await this.finishSave();
+    await fs.rm(this.file(SAVE_STAGING), { recursive: true, force: true });
   }
 
   /** Rename index files to *.corrupt-<timestamp>. */
   async quarantine(): Promise<void> {
     const ts = Date.now();
-    for (const name of INDEX_FILES) {
+    await this.recoverSave().catch(() => undefined);
+    for (const name of [...INDEX_FILES, SAVE_COMMIT]) {
       const f = this.file(name);
       if (await exists(f)) await renameWithRetry(f, `${f}.corrupt-${ts}`).catch(() => undefined);
     }
@@ -192,6 +235,7 @@ export class IndexStorage {
 
   /** Move the current index to *.bak (used by a full rebuild). */
   async backup(): Promise<void> {
+    await this.recoverSave();
     for (const name of INDEX_FILES) {
       const f = this.file(name);
       if (await exists(f)) {
@@ -233,6 +277,7 @@ export class IndexStorage {
    * index before anything else changes.
    */
   async stash(key: string): Promise<void> {
+    await this.recoverSave();
     const tmp = path.join(this.savedRoot(), `.${key}${INCOMING}`);
     await fs.rm(tmp, { recursive: true, force: true });
     await fs.mkdir(tmp, { recursive: true });
@@ -247,6 +292,7 @@ export class IndexStorage {
 
   /** Move saved/<key> into the active slot. manifest.json moves last, once the rest is in place. */
   async restore(key: string): Promise<void> {
+    await this.recoverSave();
     const out = path.join(this.savedRoot(), `.${key}${OUTGOING}`);
     await fs.rm(out, { recursive: true, force: true });
     await renameWithRetry(this.savedPath(key), out);
@@ -316,6 +362,7 @@ export class IndexStorage {
 
   /** Remove all index files (keeps the directory and the lock). */
   async clear(): Promise<void> {
+    for (const name of [SAVE_STAGING, SAVE_COMMIT]) await fs.rm(this.file(name), { recursive: true, force: true });
     for (const name of INDEX_FILES) await fs.rm(this.file(name), { force: true });
   }
 
@@ -388,8 +435,8 @@ export async function findIndexesForVaultName(vaultsDir: string, vaultName: stri
   for (const key of entries) {
     if (key === excludeKey) continue;
     try {
-      const m = JSON.parse(await fs.readFile(path.join(vaultsDir, key, "manifest.json"), "utf8")) as IndexManifest;
-      if (m.vaultName === vaultName) out.push({ key, manifest: m });
+      const m = await new IndexStorage(path.join(vaultsDir, key)).readManifest();
+      if (m && m.vaultName === vaultName) out.push({ key, manifest: m });
     } catch {
       /* not an index */
     }

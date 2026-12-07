@@ -265,6 +265,8 @@ export class Indexer {
     if (this.deps.local.get().indexingPaused) this.queue.pause();
 
     if (!this.readOnly) {
+      // An interrupted save first, so the index it was writing is complete before anything looks at it.
+      await this.storage.recoverSave().catch((e) => console.warn("[semantic-vault-search] could not finish an interrupted save", e));
       await this.storage.recoverSwap().catch((e) => console.warn("[semantic-vault-search] could not finish an interrupted index switch", e));
       await this.maybeAdoptPreviousIndex();
     }
@@ -380,8 +382,9 @@ export class Indexer {
     });
     if (!ok) return;
     const from = path.join(this.indexRoot, "vaults", latest.key);
+    const source = new IndexStorage(from);
     for (const f of ["vectors.f32", "chunks.json", "files.json", "manifest.json"]) {
-      await fs.copyFile(path.join(from, f), this.storage.file(f));
+      await fs.copyFile(await source.source(f), this.storage.file(f));
     }
     // Indexes kept for other models come along; a half-finished switch there does not.
     await fs
