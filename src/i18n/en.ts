@@ -65,7 +65,7 @@ const en = {
   "view.action.retry": "Retry",
   "status.downloading": "SVS: Downloading model {percent}%",
   "view.state.downloading": "Downloading the model… {loaded} / {total}",
-  "view.state.blocked": "Indexing stopped because the embedding provider failed: {error}",
+  "view.state.blocked": "Indexing stopped because the embedding provider failed (retrying automatically): {error}",
   "view.state.paused": "Indexing is paused ({count} pending).",
   "view.action.resume": "Resume",
   "view.action.cancel": "Cancel",

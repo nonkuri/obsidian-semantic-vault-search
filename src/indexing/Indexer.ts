@@ -32,6 +32,7 @@ import { compileEligibility } from "./filters";
 import { sha256Hex } from "./hash";
 import { IndexQueue, type Prepared, type QueueOp, type QueueProgress } from "./IndexQueue";
 import { diff, type FileStat } from "./Reconciler";
+import { RetryTimer } from "./RetryTimer";
 
 export type IndexStatus =
   | { kind: "loading" }
@@ -78,6 +79,8 @@ const MAX_SAVED_INDEXES = 3;
 const PROBE_TEXT = "Semantic Vault Search model check. 埋め込みモデルの照合用テキスト。";
 const PROBE_DIMS = 64;
 const PROBE_MIN_COSINE = 0.98;
+/** Unreadable notes tried before queuing them all again (SPEC §8.9). */
+const READ_PROBES = 3;
 
 function cosine(a: number[], b: number[]): number {
   if (a.length !== b.length || a.length === 0) return 0;
@@ -178,14 +181,29 @@ export class Indexer {
   /** The index whose model check passed with this provider instance. */
   private verified: { provider: EmbeddingProvider; createdAt: string } | null = null;
   private switching: Promise<void> = Promise.resolve();
+  /** Notes whose last read failed (e.g. Google Drive offline); retried automatically. */
+  private unreadable = new Set<string>();
+  private readProbeOffset = 0;
+  /** SPEC §8.9: automatic retries. */
+  private readonly retryQueue = new RetryTimer(() => this.retryBlockedQueue());
+  private readonly retryReads = new RetryTimer(() => this.retryUnreadable());
+  private readonly retryInit = new RetryTimer(() => this.retryProviderInit());
 
   constructor(private readonly deps: IndexerDeps) {
-    const s = deps.getSettings();
-    this.queue = new IndexQueue<Prep>(
+    this.queue = this.createQueue();
+  }
+
+  private createQueue(): IndexQueue<Prep> {
+    const s = this.settings;
+    const queue = new IndexQueue<Prep>(
       { prepare: (op) => this.prepare(op), commit: (op, p) => this.commit(op, p) },
       { debounceMs: s.debounceMs, readConcurrency: s.readConcurrency },
     );
-    this.queue.onProgress(() => this.emit());
+    queue.onProgress(() => {
+      this.scheduleRetries();
+      this.emit();
+    });
+    return queue;
   }
 
   // ---- events -------------------------------------------------------------------------
@@ -276,6 +294,7 @@ export class Indexer {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    for (const r of [this.retryQueue, this.retryReads, this.retryInit]) r.reset();
     this.downloadAbort?.abort();
     this.queue.stop();
     if (this.lockTimer) window.clearInterval(this.lockTimer);
@@ -297,11 +316,8 @@ export class Indexer {
     const listeners = [...this.listeners];
     await this.stop();
     for (const l of listeners) this.listeners.add(l);
-    this.queue = new IndexQueue<Prep>(
-      { prepare: (op) => this.prepare(op), commit: (op, p) => this.commit(op, p) },
-      { debounceMs: this.settings.debounceMs, readConcurrency: this.settings.readConcurrency },
-    );
-    this.queue.onProgress(() => this.emit());
+    this.queue = this.createQueue();
+    this.unreadable.clear();
     this.store = null;
     this.manifest = null;
     this.providerReady = false;
@@ -425,6 +441,7 @@ export class Indexer {
       await provider.init();
       if (this.provider !== provider || this.stopped) return;
       this.providerReady = true;
+      this.retryInit.reset();
     } catch (e) {
       if (this.provider !== provider) return;
       if (e instanceof ModelNotDownloadedError) {
@@ -434,6 +451,8 @@ export class Indexer {
       const msg = e instanceof Error ? e.message : String(e);
       console.warn("[semantic-vault-search] provider init failed:", msg);
       this.setStatus({ kind: "provider-error", error: msg });
+      // A server that cannot be reached now may be back later (SPEC §8.9).
+      if (!this.stopped && (provider instanceof OllamaProvider || provider instanceof OpenAICompatibleProvider)) this.retryInit.schedule();
       if (provider instanceof OllamaProvider && !this.ollamaNoticeShown) {
         this.ollamaNoticeShown = true;
         this.deps.notice(t("notice.ollamaMissing", { url: this.deps.local.get().ollamaBaseUrl, model: this.settings.ollamaModelId }), 15000);
@@ -511,6 +530,7 @@ export class Indexer {
       this.deps.notice(t("notice.savedIndexFailed", { error: (e as Error).message }), 10000);
       await this.storage.recoverSwap().catch(() => undefined);
     }
+    this.unreadable.clear();
     await this.loadIndex();
     await this.storage.pruneSaved(MAX_SAVED_INDEXES).catch((e) => console.warn("[semantic-vault-search] could not prune saved indexes", e));
     if (this.manifest && keyOf(this.manifest) === key) this.deps.notice(t("notice.savedIndexRestored", { model: provider.modelId }), 10000);
@@ -735,6 +755,7 @@ export class Indexer {
       await this.storage.deleteSaved(keyOf(base));
       this.manifest = await this.storage.save(base, store);
       this.store = store;
+      this.unreadable.clear();
       if (probe) this.verified = { provider, createdAt: base.createdAt };
     } catch (e) {
       await this.recoverFailedStart(e);
@@ -794,6 +815,63 @@ export class Indexer {
     if (paused) this.queue.pause();
     else this.queue.resume();
     this.emit();
+  }
+
+  // ---- automatic retries (SPEC §8.9) --------------------------------------------------
+
+  /** Called on every queue change: wait and retry what is stuck, unless the user paused. */
+  private scheduleRetries(): void {
+    if (this.stopped || !this.active || this.queue.paused) return;
+    if (this.queue.blocked) this.retryQueue.schedule();
+    else if (this.queue.size === 0 && this.unreadable.size > 0) this.retryReads.schedule();
+  }
+
+  /** Try waiting retries now, e.g. when the computer is back online. */
+  retryNow(): void {
+    for (const r of [this.retryQueue, this.retryReads, this.retryInit]) r.now();
+  }
+
+  /** The queue stopped because the provider failed: resume once it answers again. */
+  private async retryBlockedQueue(): Promise<boolean> {
+    if (this.stopped || !this.queue.blocked || this.queue.paused) return true;
+    const provider = this.provider;
+    if (!provider || !this.providerReady) return false;
+    try {
+      await provider.embedQuery("health check");
+    } catch {
+      return false;
+    }
+    if (this.provider === provider && this.queue.blocked && !this.queue.paused && !this.stopped) this.queue.resume();
+    return true;
+  }
+
+  /**
+   * Queue the notes that could not be read once a few of them can be read again. While they
+   * cannot (Google Drive offline), a full pass would only fail again, slowly.
+   */
+  private async retryUnreadable(): Promise<boolean> {
+    const store = this.store;
+    if (this.stopped || !store || !this.active || this.queue.paused) return true;
+    const paths = [...this.unreadable].filter((p) => store.files.get(p)?.status === "failed");
+    this.unreadable = new Set(paths);
+    if (paths.length === 0) return true;
+    const start = this.readProbeOffset++;
+    let readable = false;
+    for (let i = 0; i < Math.min(READ_PROBES, paths.length) && !readable; i++) {
+      const file = this.app.vault.getAbstractFileByPath(paths[(start + i) % paths.length]);
+      if (!(file instanceof TFile)) readable = true; // gone: the queue drops it from the index
+      else readable = await withTimeout(this.app.vault.cachedRead(file), READ_TIMEOUT_MS).then(() => true, () => false);
+    }
+    if (!readable) return false;
+    if (store === this.store && this.active && !this.stopped) this.queue.pushMany(paths.map((p) => ({ kind: "upsert", path: p })));
+    return true;
+  }
+
+  /** The provider could not start (e.g. the server was unreachable): start it again. */
+  private async retryProviderInit(): Promise<boolean> {
+    if (this.stopped || this.providerReady || this.status.kind !== "provider-error") return true;
+    await this.initProvider();
+    return this.providerReady || this.status.kind !== "provider-error";
   }
 
   // ---- scope / settings changes -------------------------------------------------------
@@ -915,6 +993,7 @@ export class Indexer {
   private async commitUpsert(p: string, prepared: Prepared<Prep>): Promise<void> {
     const store = this.store;
     if (!store) return;
+    this.unreadable.delete(p);
     if (!prepared.ok) {
       const error = prepared.error instanceof Error ? prepared.error.message : String(prepared.error);
       store.putFileRecord({ path: p, mtime: 0, size: 0, hash: "", chunkIds: store.files.get(p)?.chunkIds ?? [], status: "failed", error, indexedAt: Date.now() });
@@ -945,7 +1024,8 @@ export class Indexer {
         this.afterCommit();
         return;
       case "fail": {
-        // Keep previous chunks searchable; retry on the next scan.
+        // Keep previous chunks searchable; retry automatically and on the next scan.
+        this.unreadable.add(p);
         const rec = store.files.get(p);
         store.putFileRecord({ path: p, mtime: prep.mtime, size: prep.size, hash: rec?.hash ?? "", chunkIds: rec?.chunkIds ?? [], status: "failed", error: prep.error, indexedAt: now });
         this.afterCommit();

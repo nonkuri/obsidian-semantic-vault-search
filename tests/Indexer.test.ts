@@ -38,6 +38,7 @@ async function setup(includeTitle = true) {
 }
 
 afterEach(async () => {
+  vi.useRealTimers();
   await ix.save();
   ix.queue.stop();
   await rm(ix.storage.dir, { recursive: true, force: true });
@@ -271,4 +272,65 @@ it("stores a separate vector and preview for each refitted chunk", async () => {
   await scan();
   expect(embedDocuments.mock.calls[0][0]).toEqual(["old\nfirst", "old\nlast"]);
   expect([...ix.store!.chunks.values()].map((c) => [c.preview, c.startLine])).toEqual([["first", 0], ["last", 1]]);
+});
+
+const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+it("resumes indexing stopped by an unreachable provider once it answers again", async () => {
+  const { embedDocuments } = await setup();
+  let up = false;
+  const reach = () => { if (!up) throw new Error("ECONNREFUSED"); };
+  embedDocuments.mockImplementation(async (texts: string[]) => { reach(); return texts.map(() => new Float32Array([1])); });
+  ix.provider!.embedQuery = async () => { reach(); return new Float32Array([1]); };
+  fakeTimers();
+  await ix.reconcile();
+  await vi.waitFor(() => expect(ix.queue.blocked).toBe(true));
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(ix.queue.blocked).toBe(true); // still down: waits longer
+  up = true;
+  await vi.advanceTimersByTimeAsync(60_000);
+  await ix.queue.whenIdle();
+  expect(ix.store!.files.get("old.md")).toMatchObject({ status: "indexed" });
+});
+
+it("reads notes again once Google Drive serves them, without a full pass while it does not", async () => {
+  const { embedDocuments } = await setup();
+  let online = false;
+  const cachedRead = vi.fn(async () => {
+    if (!online) throw Object.assign(new Error("offline"), { code: "EIO" });
+    return "a".repeat(600);
+  });
+  (ix.app.vault as unknown as { cachedRead: typeof cachedRead }).cachedRead = cachedRead;
+  fakeTimers();
+  await ix.reconcile();
+  await vi.advanceTimersByTimeAsync(21_000); // 1 s, 4 s and 16 s between the reads
+  await ix.queue.whenIdle();
+  expect(ix.store!.files.get("old.md")).toMatchObject({ status: "failed", error: expect.stringContaining("EIO") as string });
+  expect(cachedRead).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(cachedRead).toHaveBeenCalledTimes(5); // one probe, nothing queued
+  expect(ix.queue.size).toBe(0);
+  online = true;
+  await vi.advanceTimersByTimeAsync(60_000);
+  await ix.queue.whenIdle();
+  expect(ix.store!.files.get("old.md")).toMatchObject({ status: "indexed" });
+  expect(embedDocuments).toHaveBeenCalledTimes(1);
+});
+
+it("starts an unreachable embedding server again, at once when back online", async () => {
+  const { s } = await setup();
+  s.provider = "ollama";
+  Object.assign(ix["deps"], { local: { get: () => ({ ollamaBaseUrl: "http://localhost" }) } });
+  const request = vi.mocked(requestUrl);
+  request.mockReset();
+  request.mockRejectedValue(new Error("ECONNREFUSED"));
+  fakeTimers();
+  await ix.initProvider();
+  expect(ix.status.kind).toBe("provider-error");
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(ix.status.kind).toBe("provider-error"); // tried again, still down
+  request.mockResolvedValue(ok(1));
+  ix.retryNow();
+  await vi.waitFor(() => expect(ix.providerReady).toBe(true));
+  expect(ix.status.kind).not.toBe("provider-error");
 });

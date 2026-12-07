@@ -63,7 +63,7 @@ const ja: Messages = {
   "view.action.retry": "再試行",
   "status.downloading": "SVS: モデルをダウンロード中 {percent}%",
   "view.state.downloading": "モデルをダウンロード中… {loaded} / {total}",
-  "view.state.blocked": "埋め込みプロバイダのエラーでインデックス作成が止まっています: {error}",
+  "view.state.blocked": "埋め込みプロバイダのエラーでインデックス作成が止まっています（自動で再試行します）: {error}",
   "view.state.paused": "インデックス作成は一時停止中です（残り {count} 件）。",
   "view.action.resume": "再開",
   "view.action.cancel": "キャンセル",

@@ -177,6 +177,7 @@ With the built-in provider, nothing leaves your computer after the download. The
 - **"Index settings have changed. Rebuild the index to search."**: you changed the provider, the model or the chunk settings, or the model now gives different output ("model output changed"). Run **Rebuild index**.
 - **Ollama cannot be reached**: make sure Ollama is running, that the model has been pulled (`ollama pull <model>`), and that the URL in the settings is correct. Use **Test connection**.
 - **Some files failed**: open **Show index status** to see the reason and retry. Failed files are also retried on the next incremental scan.
+- **Google Drive or the embedding server was unreachable**: indexing picks up again by itself once it is back (after 30 seconds, then up to every 10 minutes; at once when the computer reconnects). Notes that could not be read are retried the same way.
 - **Download failed**: check your connection to `huggingface.co` and `cdn.jsdelivr.net` (a proxy or firewall may block them), then select **Download model** again.
 
 ## Development

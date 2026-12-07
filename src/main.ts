@@ -48,6 +48,8 @@ export default class SemanticVaultSearchPlugin extends Plugin {
       confirmDownload: (plan, dir) => confirmDownload(this.app, plan, dir),
       notice: (m, ms) => new Notice(m, ms),
     });
+    // Back online: retry what waits for the network now rather than after the back-off delay.
+    this.registerDomEvent(window, "online", () => this.indexer.retryNow());
 
     this.registerView(VIEW_TYPE_SEARCH, (leaf: WorkspaceLeaf) => new SearchView(leaf, this));
     this.registerHoverLinkSource(VIEW_TYPE_SEARCH, { display: "Semantic Vault Search", defaultMod: true });
